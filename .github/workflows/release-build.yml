@@ -68,7 +68,7 @@ jobs:
             --label "org.opencontainers.image.licenses=MIT" \
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --file docker/Dockerfile --tag "$CANDIDATE_IMAGE" .
+            --file Dockerfile --tag "$CANDIDATE_IMAGE" .
           actual=$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Os}}/{{.Architecture}}')
           [[ "$actual" == "$PLATFORM" ]]
           image_id=$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Id}}')

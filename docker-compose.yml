@@ -8,7 +8,7 @@ services:
     image: ${VPN_IMAGE:-strongswan-oci-vpn:local}
     build:
       context: .
-      dockerfile: docker/Dockerfile
+      dockerfile: Dockerfile
     security_opt:
       - no-new-privileges:true
     init: true

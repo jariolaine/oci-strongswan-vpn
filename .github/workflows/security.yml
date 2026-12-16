@@ -5,12 +5,11 @@ on:
     branches: [main]
   pull_request:
     paths:
-      - 'docker/**'
+      - 'Dockerfile'
+      - 'config/**'
       - '.dockerignore'
       - '.github/workflows/**'
-      - 'scripts/install-trivy.sh'
-      - 'scripts/scan-container.sh'
-      - 'scripts/promote_release.py'
+      - 'scripts/**'
       - 'tests/**'
   workflow_dispatch:
   schedule:
@@ -53,7 +52,7 @@ jobs:
       - name: Build refreshed native image
         run: |
           docker buildx build --platform "$PLATFORM" --pull --load \
-            --file docker/Dockerfile --tag "$IMAGE" .
+            --file Dockerfile --tag "$IMAGE" .
           [[ "$(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}}')" == "$PLATFORM" ]]
 
       - name: Smoke test in an isolated container
