@@ -35,22 +35,48 @@ digest in `scripts/install-trivy.sh`; Dependabot does not update that script.
 ## Release procedure
 
 1. Merge reviewed changes to main and wait for **CI required** and the
-   vulnerability scans to succeed on that commit.
-2. Choose a new, unused semantic version, e.g. `v1.0.1`. From the up-to-date
-   main branch, create and push an annotated Git tag:
+   vulnerability scans to succeed on that exact commit.
+2. Update the local main branch and confirm the commit includes all intended
+   changes, including workflow fixes. Do not tag an old or dirty checkout:
 
    ```bash
    git switch main
    git pull --ff-only origin main
-   git tag -a v1.0.1 -m "Release v1.0.1"
-   git push origin v1.0.1
+   git status --short
+   git log -1 --oneline
+   git rev-parse HEAD origin/main
    ```
 
-3. In GitHub, create a Release using that existing tag, write release notes,
+   The working tree must be clean and the two commit SHAs must match.
+   Check the successful Actions runs for the exact commit before continuing.
+3. Choose a new, unused semantic version of the form `vMAJOR.MINOR.PATCH`.
+   Replace the placeholder below with the intended version. Check that the
+   tag has never been used and does not already exist locally or remotely.
+   Create and push an annotated Git tag only after these checks:
+
+   ```bash
+   RELEASE_TAG=vMAJOR.MINOR.PATCH  # Replace with the new unused version.
+   git tag --list "$RELEASE_TAG"
+   git ls-remote --tags origin "refs/tags/$RELEASE_TAG"
+   ```
+
+   Stop if either check lists the tag, if remote access fails, or if the
+   version was previously used. When ready:
+
+   ```bash
+   git tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"
+   git rev-parse "$RELEASE_TAG^{commit}"
+   git push origin "$RELEASE_TAG"
+   ```
+
+   Verify that the tagged commit is the same one that passed CI. GitHub
+   release workflows use the tagged source revision. Fixes merged later
+   will not change a rerun of an existing release.
+4. In GitHub, create a Release using that existing tag, write release notes,
    and publish it as a stable release (not a draft or prerelease). Mark it as
    latest if it should update the moving image aliases. A tag push alone
    does not publish an image.
-4. Wait for **Publish container image** to succeed. Its run summary gives
+5. Wait for **Publish container image** to succeed. Its run summary gives
    the final immutable image reference. A GitHub Release can be visible
    before its image is ready. Publish only one release at a time: the
    concurrency group serializes active publishing, but a newer queued run
@@ -60,9 +86,9 @@ digest in `scripts/install-trivy.sh`; Dependabot does not update that script.
 
 | Tag | Policy |
 | --- | --- |
-| `1.0.1`, `v1.0.1` | Fixed version aliases |
+| `MAJOR.MINOR.PATCH`, `vMAJOR.MINOR.PATCH` | Fixed version aliases |
 | `sha-<full commit SHA>` | Fixed commit alias |
-| `1.0`, `1`, `latest` | Moving aliases; only updated for GitHub's latest stable release |
+| `MAJOR.MINOR`, `MAJOR`, `latest` | Moving aliases; only updated for GitHub's latest stable release |
 
 The promotion script checks all fixed aliases before writing any named
 release tags and refuses to replace an existing different digest. Existing
@@ -87,15 +113,19 @@ of all detected vulnerability severities, and a table of fixable HIGH and
 CRITICAL vulnerabilities. The latter blocks the release if any are found.
 Unfixed vulnerabilities remain in the full report. Scanner errors also
 fail the job; do not lower severity or disable the gate to bypass a
-failure. Update the base image or affected packages, review the results,
-and rerun CI. Security scanning does not replace a live VPN test.
+failure. Review the uploaded reports, update the base image or affected
+packages (or remove a demonstrably unused component), review the results,
+and rerun CI. Do not add blanket vulnerability exclusions. See
+[testing](testing.md#local-vulnerability-scan) and [SECURITY.md](../SECURITY.md).
+Security scanning does not replace a live VPN test.
 
 ## Verification and recovery
 
-Inspect the release index and check that both target platforms are present:
+Inspect the release index and check that both target platforms are present
+(replace `vMAJOR.MINOR.PATCH` with the actual successful release tag):
 
 ```bash
-docker buildx imagetools inspect ghcr.io/jariolaine/oci-strongswan-vpn:v1.0.1
+docker buildx imagetools inspect ghcr.io/jariolaine/oci-strongswan-vpn:vMAJOR.MINOR.PATCH
 ```
 
 Verify GitHub build provenance with a recent GitHub CLI, replacing
@@ -105,6 +135,11 @@ Verify GitHub build provenance with a recent GitHub CLI, replacing
 gh attestation verify oci://ghcr.io/jariolaine/oci-strongswan-vpn@sha256:... \
   --repo jariolaine/oci-strongswan-vpn
 ```
+
+Compare the version aliases and (if marked latest) the moving aliases
+using `docker buildx imagetools inspect`. They should all resolve to the
+verified index digest for that release. A non-latest release deliberately
+does not update moving aliases.
 
 Deploy using that digest as `VPN_IMAGE` rather than a moving tag. The
 scheduled security scans cover the currently published latest image, not
@@ -117,3 +152,11 @@ may produce a different digest; the fixed-tag guard will refuse to replace
 the earlier image. Never delete or overwrite an existing version tag just
 to make a rerun pass. Resolve the cause and use a new version if a new
 artifact is needed.
+
+If a workflow bug is found after publication of a GitHub Release, merge
+the fix, verify CI on the corrected main commit and create a new unused
+release tag. Do not retag an earlier published version or assume rerunning
+a previous release will use the corrected workflow.
+
+For documentation and structural changes, you can defer publication
+until a new stable image is needed; merging a PR does not publish to GHCR.
