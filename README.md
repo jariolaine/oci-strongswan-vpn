@@ -16,6 +16,7 @@ project is `vpn`, with the service named `strongswan`.
 - [Documentation](#documentation)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
+- [Development commands](#development-commands)
 
 ## Repository layout
 
@@ -96,6 +97,23 @@ Use the [health checks](docs/health-checks.md) and [verification guide](docs/ver
 to check IKE, BGP, OCI live status and application connectivity.
 See [logging](docs/logging.md) for safe diagnostic collection.
 
+## Development commands
+
+Use GNU Make from a development checkout:
+
+```bash
+make help
+make check
+make ci
+make scan
+```
+
+These commands validate code, build a local test image, run an isolated
+smoke test and scan for vulnerabilities. They do not start the VPN,
+change OCI resources or publish to GHCR. See [testing](docs/testing.md)
+for prerequisites and [maintenance](docs/maintenance.md) for routine
+dependency and security reviews.
+
 ## Documentation
 
 | Guide | Purpose |
@@ -107,6 +125,7 @@ See [logging](docs/logging.md) for safe diagnostic collection.
 | [Logging](docs/logging.md) | Log collection, retention and redaction |
 | [Verification](docs/verification.md) | Local and OCI live checks and troubleshooting |
 | [Testing](docs/testing.md) | Local checks and CI coverage |
+| [Maintenance](docs/maintenance.md) | Dependency, security and release maintenance checklist |
 | [Releasing](docs/releasing.md) | Publishing, vulnerability policy, attestations and recovery |
 | [Contributing](CONTRIBUTING.md) | Branches, pull requests and review expectations |
 | [Security policy](SECURITY.md) | Supported releases, private reporting and deployment security |
