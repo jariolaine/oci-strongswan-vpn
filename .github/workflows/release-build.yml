@@ -116,9 +116,15 @@ jobs:
           docker push "$candidate" | tee "$RUNNER_TEMP/ghcr-push.log"
           digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) .*/\1/p' "$RUNNER_TEMP/ghcr-push.log" | tail -n 1)
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          # The manifest must reference the exact image config ID tested locally.
+          # Docker's containerd store uses the manifest digest as the image ID.
+          # The classic image store uses the configuration digest instead.
+          # Require a single-platform manifest matching the tested image.
           docker buildx imagetools inspect --raw "$IMAGE@$digest" | \
-            jq -e --arg id "$TESTED_ID" '.config.digest == $id and (.layers | type == "array")'
+            jq -e --arg id "$TESTED_ID" --arg manifest "$digest" \
+              '(.schemaVersion == 2) and
+              (.config.digest // "" | test("^sha256:[a-f0-9]{64}$")) and
+              (.layers | type == "array") and
+              ($manifest == $id or .config.digest == $id)'
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Attest platform build provenance
