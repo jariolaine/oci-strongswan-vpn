@@ -4,11 +4,10 @@
 **/*.tfstate
 **/*.tfstate.*
 **/*.tfplan
-**/terraform.tfvars
-**/*.auto.tfvars
+**/*.tfvars
 crash.log
-**/terraform.tfvars.json
-**/terraform.tfvars.backup
+**/*.tfvars.json
+**/*.tfvars.backup
 
 # Python caches
 __pycache__/

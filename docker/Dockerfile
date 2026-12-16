@@ -6,6 +6,7 @@ RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        strongswan-charon strongswan-swanctl bird2 \
        iproute2 iptables procps mawk util-linux \
+  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --with-new-pkgs --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /run/bird /etc/bird /etc/swanctl /run/strongswan-xfrm

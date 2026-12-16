@@ -4,6 +4,8 @@ name: vpn
 services:
 
   strongswan:
+    # Override VPN_IMAGE to use a pre-built GHCR image.
+    image: ${VPN_IMAGE:-strongswan-oci-vpn:local}
     build:
       context: .
       dockerfile: docker/Dockerfile
