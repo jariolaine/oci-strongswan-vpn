@@ -119,47 +119,32 @@ that it belongs to this VPN; never automatically remove unrelated host links.
 
 ## Pre-built containers from GitHub
 
-The **Container CI and GHCR** workflow (`.github/workflows/containers.yml`)
-builds and smoke-tests the existing Dockerfile for `linux/amd64` and
-`linux/arm64`. It then publishes a multi-platform image to GitHub Container
-Registry on pushes to the repository's default branch or `v*` tags. Pull
-requests and other branches are tested but do not publish. No OCI secrets,
-Terraform state, or VPN host networking are needed by CI.
+The **Validate and integration-test** workflow validates pull requests and
+branch pushes, including native builds and smoke tests for `linux/amd64`
+and `linux/arm64`. It never publishes images. The separate **Container
+vulnerability report** workflow scans refreshed builds and periodically
+scans the currently published `latest` image.
 
-### Publish the image
-
-1. Commit and push the source and `.github/workflows/containers.yml` to the
-   GitHub repository. The workflow uses GitHub's built-in `GITHUB_TOKEN` with
-   the job-level `packages: write` permission; no registry password or real
-   VPN PSK is required in Actions secrets.
-2. Open the repository's **Actions** tab, choose **Container CI and GHCR**,
-   and check that both build/test jobs and the publish job succeed. You can
-   also run it manually from the default branch.
-3. Find the image under **Packages**. The first published package is private
-   by default. Keep it private unless you intentionally want it to be public.
+The **Publish container image** workflow publishes to the public GitHub
+Container Registry only when a stable GitHub Release with a `vMAJOR.MINOR.PATCH`
+tag is published. It requires successful CI for the tagged commit, builds and
+smoke-tests both platform images, scans them for vulnerabilities, and assembles
+the release index from the tested platform digests. It also produces SBOMs and
+GitHub build provenance attestations.
 
 For this repository the image is `ghcr.io/jariolaine/oci-strongswan-vpn`.
-The workflow publishes these tags:
+For a release tagged `v1.0.1`, the publisher creates:
 
-| Tag | When published |
+| Tag | Policy |
 | --- | --- |
-| `latest` | Successful build of the default branch |
-| `v1.0.0` (example) | Push of an actual `v*` Git tag |
-| `sha-<full Git commit SHA>` | Every successful publishing run |
+| `1.0.1`, `v1.0.1` | Fixed release aliases; reject a different existing digest |
+| `sha-<full Git commit SHA>` | Fixed commit alias; reject a different existing digest |
+| `1.0`, `1`, `latest` | Updated only for GitHub's latest stable release |
 
-To publish a specific version, from a reviewed commit:
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-Choose a new, unused version each release. The Actions summary also reports
-an immutable image digest (`...@sha256:...`); use the digest when an exact,
-repeatable deployment is important. Images include SBOM and minimal build
-provenance attestations. The smoke tests validate installed commands,
-configuration rendering, BIRD syntax and rejection of missing PSKs, without
-starting the VPN. A live OCI connection still needs host-side validation.
+See [Releasing](docs/releasing.md) for the release procedure, scan policy,
+verification and recovery. No OCI secrets, Terraform state or VPN host
+networking are needed by CI. A live OCI connection still needs host-side
+validation.
 
 ### Deploy without building on the VPN host
 

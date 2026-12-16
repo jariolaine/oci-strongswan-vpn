@@ -1,0 +1,151 @@
+name: Publish container image
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+# Serialize release publishing. The pinned actionlint does not yet support
+# queue:max; publish one release at a time to avoid replacing pending runs.
+concurrency:
+  group: ghcr-publish
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  preflight:
+    name: Validate stable release and CI status
+    if: github.event.release.prerelease == false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require strict version tag, default branch ancestry and successful CI
+        id: meta
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            -f 'check_name=CI required' -f 'filter=latest' | \
+            jq -e '[.check_runs[] | select(.name == "CI required" and .app.slug == "github-actions")]
+              | sort_by(.id) | last | .status == "completed" and .conclusion == "success"'
+          printf 'version=%s\nimage=ghcr.io/%s\n' "${RELEASE_TAG#v}" "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+  build-amd64:
+    needs: preflight
+    uses: ./.github/workflows/release-build.yml
+    with:
+      runner: ubuntu-26.04
+      architecture: amd64
+      version: ${{ needs.preflight.outputs.version }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  build-arm64:
+    needs: preflight
+    uses: ./.github/workflows/release-build.yml
+    with:
+      runner: ubuntu-26.04-arm
+      architecture: arm64
+      version: ${{ needs.preflight.outputs.version }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  publish:
+    name: Assemble, attest and publish verified index
+    needs: [preflight, build-amd64, build-arm64]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ${{ needs.preflight.outputs.image }}
+      VERSION: ${{ needs.preflight.outputs.version }}
+      AMD64_DIGEST: ${{ needs.build-amd64.outputs.digest }}
+      ARM64_DIGEST: ${{ needs.build-arm64.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Assemble and verify index from the tested platform digests
+        id: index
+        run: |
+          [[ "$AMD64_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$ARM64_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$AMD64_DIGEST" != "$ARM64_DIGEST" ]]
+          candidate="$IMAGE:candidate-index-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx imagetools create --tag "$candidate" \
+            "$IMAGE@$AMD64_DIGEST" "$IMAGE@$ARM64_DIGEST"
+          digest=$(docker buildx imagetools inspect "$candidate" --format '{{json .Manifest}}' | jq -r '.digest')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker buildx imagetools inspect --raw "$IMAGE@$digest" | \
+            jq -e --arg amd64 "$AMD64_DIGEST" --arg arm64 "$ARM64_DIGEST" \
+            '(.manifests | length) == 2 and
+             any(.manifests[]; .platform.os == "linux" and .platform.architecture == "amd64" and .digest == $amd64) and
+             any(.manifests[]; .platform.os == "linux" and .platform.architecture == "arm64" and .digest == $arm64)'
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the assembled index
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Promote verified index without overwriting fixed version tags
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [[ "$GITHUB_REF_NAME" == "v$VERSION" ]]
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
+          args=()
+          [[ "$latest" != "$GITHUB_REF_NAME" ]] || args+=(--latest)
+          python3 scripts/promote_release.py --image "$IMAGE" --version "$VERSION" \
+            --commit "$GITHUB_SHA" --digest "$DIGEST" "${args[@]}" | tee "$RUNNER_TEMP/promotion.txt"
+          {
+            printf '## Published container image\n\n`%s@%s`\n\n' "$IMAGE" "$DIGEST"
+            printf 'Platforms: linux/amd64 and linux/arm64\n\n'
+            cat "$RUNNER_TEMP/promotion.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
