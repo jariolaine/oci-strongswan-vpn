@@ -1,0 +1,129 @@
+name: Container CI and GHCR
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Never let untrusted pull requests publish images. The publish job only
+# runs after both platform builds and their smoke tests pass.
+jobs:
+  test:
+    name: Build and test (${{ matrix.platform }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+          - platform: linux/arm64
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate shell syntax
+        run: |
+          for script in docker/*.sh scripts/*.sh tests/*.sh; do
+            bash -n "$script"
+          done
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build local test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          pull: true
+          tags: strongswan-oci-vpn:ci
+          cache-from: type=gha,scope=vpn-${{ matrix.arch }}
+          cache-to: type=gha,scope=vpn-${{ matrix.arch }},mode=max
+      - name: Smoke test in an isolated container
+        run: |
+          docker run --rm -i --platform '${{ matrix.platform }}' \
+            --network none --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /bin/bash strongswan-oci-vpn:ci -s < tests/container-smoke.sh
+
+  publish:
+    name: Publish multi-platform image
+    needs: test
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+       startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Generate image tags and OCI labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=sha,format=long
+          labels: |
+            org.opencontainers.image.title=StrongSwan OCI VPN
+            org.opencontainers.image.description=Dual-tunnel OCI IPsec VPN gateway with BIRD BGP and XFRM
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+      - name: Build and publish image
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: |
+            type=gha,scope=vpn-amd64
+            type=gha,scope=vpn-arm64
+          sbom: true
+          provenance: mode=min
+      - name: Report immutable image reference
+        env:
+          REPOSITORY: ${{ github.repository }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          image="ghcr.io/${REPOSITORY,,}"
+          docker buildx imagetools inspect "$image@$DIGEST"
+          {
+            echo '### Published image'
+            echo "\`$image@$DIGEST\`"
+            echo 'Platforms: linux/amd64 and linux/arm64'
+            echo ''
+            echo 'Use this digest as VPN_IMAGE to deploy the exact published image.'
+          } >> "$GITHUB_STEP_SUMMARY"

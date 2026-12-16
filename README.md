@@ -9,6 +9,7 @@ project is `vpn`, with the service named `strongswan`.
 ## Contents
 
 - [Getting started](#getting-started): prerequisites, deployment and teardown
+- [Pre-built containers from GitHub](#pre-built-containers-from-github): publish, install and update
 - [Architecture and internals](#architecture-and-internals): XFRM, IKE/IPsec, SNAT and BGP
 - [Operations and diagnosis](#operations-and-diagnosis): runtime checks and live OCI BGP verification
 
@@ -115,6 +116,88 @@ also manages the local root `.env`, which may be removed on destroy. Execute
 After an unclean container stop, inspect `ip -d link show xfrm-oci1` and
 `ip -d link show xfrm-oci2`. Delete a leftover interface only after verifying
 that it belongs to this VPN; never automatically remove unrelated host links.
+
+## Pre-built containers from GitHub
+
+The **Container CI and GHCR** workflow (`.github/workflows/containers.yml`)
+builds and smoke-tests the existing Dockerfile for `linux/amd64` and
+`linux/arm64`. It then publishes a multi-platform image to GitHub Container
+Registry on pushes to the repository's default branch or `v*` tags. Pull
+requests and other branches are tested but do not publish. No OCI secrets,
+Terraform state, or VPN host networking are needed by CI.
+
+### Publish the image
+
+1. Commit and push the source and `.github/workflows/containers.yml` to the
+   GitHub repository. The workflow uses GitHub's built-in `GITHUB_TOKEN` with
+   the job-level `packages: write` permission; no registry password or real
+   VPN PSK is required in Actions secrets.
+2. Open the repository's **Actions** tab, choose **Container CI and GHCR**,
+   and check that both build/test jobs and the publish job succeed. You can
+   also run it manually from the default branch.
+3. Find the image under **Packages**. The first published package is private
+   by default. Keep it private unless you intentionally want it to be public.
+
+For this repository the image is `ghcr.io/jariolaine/oci-strongswan-vpn`.
+The workflow publishes these tags:
+
+| Tag | When published |
+| --- | --- |
+| `latest` | Successful build of the default branch |
+| `v1.0.0` (example) | Push of an actual `v*` Git tag |
+| `sha-<full Git commit SHA>` | Every successful publishing run |
+
+To publish a specific version, from a reviewed commit:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Choose a new, unused version each release. The Actions summary also reports
+an immutable image digest (`...@sha256:...`); use the digest when an exact,
+repeatable deployment is important. Images include SBOM and minimal build
+provenance attestations. The smoke tests validate installed commands,
+configuration rendering, BIRD syntax and rejection of missing PSKs, without
+starting the VPN. A live OCI connection still needs host-side validation.
+
+### Deploy without building on the VPN host
+
+Follow the [VPN host requirements](#vpn-host-requirements) and generate `.env`
+with Terraform as previously described. Never upload `.env`, actual `.tfvars`,
+PSKs or `.tfstate` to GitHub. If the GHCR package is private, authenticate on
+the VPN host using a GitHub personal access token **(classic)** with only the
+`read:packages` scope and permission to the package:
+
+```bash
+read -rsp 'GitHub token: ' GHCR_TOKEN; echo
+printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
+unset GHCR_TOKEN
+```
+
+Public GHCR images can be pulled anonymously. Choose the image tag or digest
+and then pull and start using the existing Compose file:
+
+```bash
+export VPN_IMAGE=ghcr.io/jariolaine/oci-strongswan-vpn:latest
+docker compose pull strongswan
+docker compose up -d --no-build --pull never --force-recreate --no-deps strongswan
+docker compose logs --tail=120 strongswan
+```
+
+Docker pulls the platform matching the Linux host automatically. The image
+reuses the existing runtime environment, host networking, `NET_ADMIN` and
+health check. Recreating the service briefly interrupts the VPN. To update,
+choose the desired tag or digest, pull, and repeat the `up` command. To
+roll back, repeat with the previous known-good digest; OCI infrastructure
+does not need to be reapplied for an image-only update.
+
+For a local source build instead, unset `VPN_IMAGE`, then use the original
+`docker compose build` commands above. Keep the image selection in your
+shell or service launcher (Terraform regenerates `.env`).
+
+GitHub documentation: [publishing Docker images](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)
+and [working with the Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
 
 ## Architecture and internals
 
@@ -350,7 +433,7 @@ ownership marker is gone; it deliberately refuses to take over a preexisting
 stale interfaces manually on the host (for example, `sudo ip link del dev xfrm-oci1`). Never blindly delete
 unrelated host VPN devices.
 
-The archive does not include a runnable automated test suite; these checks require a real deployment.
+The CI smoke checks do not replace these live checks, which require a real deployment.
 
 ## Security and repository hygiene
 

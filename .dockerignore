@@ -16,3 +16,6 @@ tests/
 
 __pycache__/
 *.pyc
+
+# GitHub workflow files are not needed in the image.
+.github/
