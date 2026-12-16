@@ -17,6 +17,16 @@ docker image inspect "$image" --format '{{.Id}}' > "$reports/image-id.txt"
   --format json --output "$reports/vulnerabilities.json" \
   --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 0 "$image"
 
+# Enforce the release policy and display the report in CI logs.
+scan_status=0
+
 "$trivy" image --image-src docker --scanners vuln --no-progress --skip-db-update \
   --format table --output "$reports/fixable-high-critical.txt" \
-  --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
+  --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image" \
+  || scan_status=$?
+
+if [[ -f "$reports/fixable-high-critical.txt" ]]; then
+  cat "$reports/fixable-high-critical.txt"
+fi
+
+exit "$scan_status"
