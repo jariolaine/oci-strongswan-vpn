@@ -196,9 +196,9 @@ case "${1:-watch}" in
   source-ip) detect_source_ip ;;
   show)
     source_ip="$(detect_source_ip)" || exit 1
-    ports="$(detect_ports | paste -sd, -)" || exit 1
+    show_ports_csv="$(detect_ports | paste -sd, -)" || exit 1
     printf 'Source IP: %s\n' "$source_ip"
-    printf 'TCP destination ports: %s\n' "$ports"
+    printf 'TCP destination ports: %s\n' "$show_ports_csv"
     printf 'Docker CIDRs:\n'
     detect_networks | sort -u | sed 's/^/  /'
     ;;

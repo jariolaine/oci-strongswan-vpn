@@ -1,0 +1,138 @@
+name: Validate and integration-test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  unit:
+    name: Unit and static checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Ensure ShellCheck is installed
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+
+      - name: Validate GitHub Actions workflows
+        run: |
+          archive="$RUNNER_TEMP/actionlint_1.7.12_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output "$archive"
+          printf '%s  %s\n' 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: Shell syntax
+        run: |
+          for script in docker/*.sh scripts/*.sh tests/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: ShellCheck
+        run: shellcheck -x docker/*.sh scripts/*.sh tests/*.sh
+
+      - name: Compose configuration
+        run: bash tests/compose-config.sh
+
+  terraform:
+    name: Terraform validation
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      TF_IN_AUTOMATION: 'true'
+    defaults:
+      run:
+        shell: bash
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: '1.17.3'
+          terraform_wrapper: false
+
+      - name: Terraform format
+        run: terraform fmt -check -diff -recursive
+
+      - name: Initialize providers without a backend
+        run: terraform init -backend=false -input=false -lockfile=readonly -no-color
+
+      - name: Terraform validate
+        run: terraform validate -no-color
+
+  build-platform:
+    name: Native build and smoke test (${{ matrix.platform }})
+    needs: [unit, terraform]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-26.04
+          - platform: linux/arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build native container
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker buildx build --platform "$PLATFORM" --pull --load \
+            --file docker/Dockerfile --tag strongswan-oci-vpn:ci .
+          actual=$(docker image inspect strongswan-oci-vpn:ci --format '{{.Os}}/{{.Architecture}}')
+          [[ "$actual" == "$PLATFORM" ]]
+
+      - name: Smoke test in an isolated container
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker run --rm -i --platform "$PLATFORM" \
+            --network none --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /bin/bash strongswan-oci-vpn:ci -s < tests/container-smoke.sh
+
+  required:
+    name: CI required
+    needs: [unit, terraform, build-platform]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all CI checks
+        env:
+          UNIT_RESULT: ${{ needs.unit.result }}
+          TERRAFORM_RESULT: ${{ needs.terraform.result }}
+          BUILD_RESULT: ${{ needs.build-platform.result }}
+        run: |
+          [[ "$UNIT_RESULT" == success &&
+             "$TERRAFORM_RESULT" == success &&
+             "$BUILD_RESULT" == success ]]

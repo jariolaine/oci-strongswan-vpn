@@ -100,13 +100,15 @@ esac
 
 readonly XFRM_ID1="${VPN_XFRM_IF_ID_1:-1001}" XFRM_ID2="${VPN_XFRM_IF_ID_2:-1002}"
 for id in "$XFRM_ID1" "$XFRM_ID2"; do
-  [[ "$id" =~ ^[1-9][0-9]{0,9}$ ]] && (( id <= 4294967295 )) || \
+  if ! [[ "$id" =~ ^[1-9][0-9]{0,9}$ ]] || (( 10#$id > 4294967295 )); then
     fail 'XFRM interface IDs must be positive decimal 32-bit integers'
+  fi
 done
 (( XFRM_ID1 != XFRM_ID2 )) || fail 'XFRM IDs must differ'
 readonly XFRM_MTU="${VPN_XFRM_MTU:-1360}"
-[[ "$XFRM_MTU" =~ ^[0-9]{3,4}$ ]] && (( 10#$XFRM_MTU >= 576 && 10#$XFRM_MTU <= 1500 )) || \
+if ! [[ "$XFRM_MTU" =~ ^[0-9]{3,4}$ ]] || (( 10#$XFRM_MTU < 576 || 10#$XFRM_MTU > 1500 )); then
   fail 'VPN_XFRM_MTU must be between 576 and 1500'
+fi
 OCI_REJECT_RULE=''
 if [[ -n "$REJECT_PREFIX_LIST" ]]; then
   OCI_REJECT_RULE="if net ~ [ $REJECT_PREFIX_LIST ] then reject;"

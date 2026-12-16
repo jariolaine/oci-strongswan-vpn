@@ -14,6 +14,8 @@ CLEANED_UP=0
 log() { printf '[entrypoint] %s\n' "$*" >&2; }
 fail() { log "ERROR: $*"; exit 1; }
 
+# Invoked indirectly by the EXIT trap registered below.
+# shellcheck disable=SC2317,SC2329
 cleanup() {
   (( CLEANED_UP == 0 )) || return 0
   CLEANED_UP=1
