@@ -46,12 +46,12 @@ jobs:
 
       - name: Shell syntax
         run: |
-          for script in docker/*.sh scripts/*.sh tests/*.sh; do
+          for script in scripts/*.sh tests/*.sh; do
             bash -n "$script"
           done
 
       - name: ShellCheck
-        run: shellcheck -x docker/*.sh scripts/*.sh tests/*.sh
+        run: shellcheck -x scripts/*.sh tests/*.sh
 
       - name: Compose configuration
         run: bash tests/compose-config.sh
@@ -111,7 +111,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           docker buildx build --platform "$PLATFORM" --pull --load \
-            --file docker/Dockerfile --tag strongswan-oci-vpn:ci .
+            --file Dockerfile --tag strongswan-oci-vpn:ci .
           actual=$(docker image inspect strongswan-oci-vpn:ci --format '{{.Os}}/{{.Architecture}}')
           [[ "$actual" == "$PLATFORM" ]]
 

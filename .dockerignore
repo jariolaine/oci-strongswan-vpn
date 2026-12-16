@@ -2,13 +2,19 @@
 .env.*
 .git
 terraform/
-scripts/
+# Only the container runtime scripts are needed in the build context.
+scripts/*
+!scripts/entrypoint.sh
+!scripts/render-config.sh
+!scripts/snat.sh
+!scripts/xfrm.sh
 **/*.tfstate*
 **/*.tfvars
 **/.terraform/
 
 # Not needed for the runtime image
 README.md
+docs/
 *.code-workspace
 
 # Host-only tests, not needed in runtime image

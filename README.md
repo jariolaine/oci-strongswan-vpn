@@ -8,10 +8,24 @@ project is `vpn`, with the service named `strongswan`.
 
 ## Contents
 
+- [Repository layout](#repository-layout)
 - [Getting started](#getting-started): prerequisites, deployment and teardown
 - [Pre-built containers from GitHub](#pre-built-containers-from-github): publish, install and update
 - [Architecture and internals](#architecture-and-internals): XFRM, IKE/IPsec, SNAT and BGP
 - [Operations and diagnosis](#operations-and-diagnosis): runtime checks and live OCI BGP verification
+
+## Repository layout
+
+- `Dockerfile` and `docker-compose.yml`: image build and VPN deployment.
+- `config/`: StrongSwan and BIRD configuration files and templates.
+- `scripts/`: container runtime, verification and release helpers.
+- `terraform/`: OCI infrastructure and environment generation.
+- `tests/`: CI and smoke checks.
+- `docs/`: release and maintenance documentation.
+- `.github/`: automation workflows and dependency update configuration.
+
+The build uses the repository root as its context. The runtime paths inside
+the container remain unchanged.
 
 ## Getting started
 
@@ -409,7 +423,7 @@ a BGP state other than `UP`; check the reported state explicitly.
 
 ### Interface ownership and crash recovery
 
-`docker/xfrm.sh` only deletes links it recorded as created by the running
+`scripts/xfrm.sh` only deletes links it recorded as created by the running
 container, and verifies their XFRM interface IDs before deletion. A restart
 of the **same container** after interruption can clean its old owned links.
 When the container is **replaced** after an unclean stop, the old filesystem
@@ -437,5 +451,5 @@ to Docker administrators. Restrict host and Docker daemon access.
 - [BIRD 2 documentation](https://bird.nic.cz/doc/bird-2.18.html).
 
 ## License
-The repository includes an MIT `LICENSE.txt`. Preserve any third-party
+The repository includes an MIT `LICENSE`. Preserve any third-party
 license notices when incorporating external code.
