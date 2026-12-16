@@ -3,6 +3,12 @@
 # charon, creates XFRM interfaces, accesses OCI, or uses real VPN credentials.
 set -Eeuo pipefail
 
+# The container must not include the unused Pebble service manager.
+if command -v pebble >/dev/null 2>&1 || [[ -e /usr/bin/pebble ]]; then
+  echo 'Unexpected Pebble binary in container image' >&2
+  exit 1
+fi
+
 for program in swanctl bird birdc ip iptables sysctl sed awk base64 grep; do
   command -v "$program" >/dev/null
 done

@@ -1,0 +1,143 @@
+name: Build and verify release platform
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      architecture:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+    outputs:
+      digest:
+        description: Registry digest of the tested and attested platform image
+        value: ${{ jobs.build.outputs.digest }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      PLATFORM: linux/${{ inputs.architecture }}
+      VERSION: ${{ inputs.version }}
+      CANDIDATE_IMAGE: strongswan-oci-vpn:release-candidate
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate release context
+        id: meta
+        env:
+          ARCH: ${{ inputs.architecture }}
+        run: |
+          [[ "$GITHUB_EVENT_NAME" == release ]]
+          [[ "$GITHUB_REF" == "refs/tags/v$VERSION" ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$ARCH" == amd64 || "$ARCH" == arm64 ]]
+          printf 'image=ghcr.io/%s\n' "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          mkdir -p release-reports
+
+      - name: Build native release candidate
+        id: build
+        run: |
+          docker buildx build --platform "$PLATFORM" --pull --load \
+            --provenance=false --sbom=false \
+            --label "org.opencontainers.image.title=StrongSwan OCI VPN" \
+            --label "org.opencontainers.image.description=Dual-tunnel OCI IPsec VPN gateway with BIRD BGP and XFRM" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --file docker/Dockerfile --tag "$CANDIDATE_IMAGE" .
+          actual=$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Os}}/{{.Architecture}}')
+          [[ "$actual" == "$PLATFORM" ]]
+          image_id=$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Id}}')
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'image_id=%s\n' "$image_id" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test exact candidate image
+        run: |
+          docker run --rm -i --platform "$PLATFORM" \
+            --network none --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /bin/bash "$CANDIDATE_IMAGE" -s < tests/container-smoke.sh
+
+      - name: Install checksum-verified Trivy
+        run: bash scripts/install-trivy.sh "$RUNNER_TEMP/trivy-bin"
+
+      - name: Generate SBOM, report vulnerabilities and enforce policy
+        run: |
+          bash scripts/scan-container.sh "$RUNNER_TEMP/trivy-bin/trivy" \
+            "$CANDIDATE_IMAGE" release-reports
+
+      - name: Upload platform release reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-reports-${{ inputs.architecture }}
+          path: release-reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Push the tested image by candidate tag
+        id: push
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          ARCH: ${{ inputs.architecture }}
+          TESTED_ID: ${{ steps.build.outputs.image_id }}
+        run: |
+          [[ "$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Id}}')" == "$TESTED_ID" ]]
+          candidate="$IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH"
+          docker tag "$TESTED_ID" "$candidate"
+          docker push "$candidate" | tee "$RUNNER_TEMP/ghcr-push.log"
+          digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) .*/\1/p' "$RUNNER_TEMP/ghcr-push.log" | tail -n 1)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          # The manifest must reference the exact image config ID tested locally.
+          docker buildx imagetools inspect --raw "$IMAGE@$digest" | \
+            jq -e --arg id "$TESTED_ID" '.config.digest == $id and (.layers | type == "array")'
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest platform build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest platform CycloneDX SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: release-reports/sbom.cdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io

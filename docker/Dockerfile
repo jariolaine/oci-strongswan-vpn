@@ -11,6 +11,11 @@ RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --with-new-pkgs --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
+# Ubuntu 26.04 includes Pebble in its base image.
+# This container supervises its own processes through entrypoint.sh
+# and does not require the Pebble service manager.
+RUN rm -f /usr/bin/pebble
+
 RUN mkdir -p /run/bird /etc/bird /etc/swanctl /run/strongswan-xfrm
 
 COPY ./docker/bird.conf.template /tmp/bird.conf.template

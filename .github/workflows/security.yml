@@ -1,0 +1,153 @@
+name: Container vulnerability report
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'docker/**'
+      - '.dockerignore'
+      - '.github/workflows/**'
+      - 'scripts/install-trivy.sh'
+      - 'scripts/scan-container.sh'
+      - 'scripts/promote_release.py'
+      - 'tests/**'
+  workflow_dispatch:
+  schedule:
+    - cron: '15 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scan:
+    name: Refreshed base image scan (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            architecture: amd64
+            runner: ubuntu-26.04
+          - platform: linux/arm64
+            architecture: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      IMAGE: strongswan-oci-vpn:security
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build refreshed native image
+        run: |
+          docker buildx build --platform "$PLATFORM" --pull --load \
+            --file docker/Dockerfile --tag "$IMAGE" .
+          [[ "$(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}}')" == "$PLATFORM" ]]
+
+      - name: Smoke test in an isolated container
+        run: |
+          docker run --rm -i --platform "$PLATFORM" \
+            --network none --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /bin/bash "$IMAGE" -s < tests/container-smoke.sh
+
+      - name: Install checksum-verified Trivy
+        run: bash scripts/install-trivy.sh "$RUNNER_TEMP/trivy-bin"
+
+      - name: Generate SBOM, report vulnerabilities and enforce policy
+        run: |
+          bash scripts/scan-container.sh "$RUNNER_TEMP/trivy-bin/trivy" "$IMAGE" security-reports
+
+      - name: Upload refreshed-image reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refreshed-image-reports-${{ matrix.architecture }}
+          path: security-reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+  resolve-published:
+    name: Resolve current public latest image by digest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.index.outputs.image }}
+      digest: ${{ steps.index.outputs.digest }}
+    steps:
+      - name: Resolve latest once for both platforms
+        id: index
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          digest=$(docker buildx imagetools inspect "$image:latest" --format '{{json .Manifest}}' | jq -r '.digest')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'image=%s\ndigest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+          printf "Published image: \`%s@%s\`\n" "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  scan-published:
+    name: Published image scan (${{ matrix.platform }})
+    needs: resolve-published
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            architecture: amd64
+            runner: ubuntu-26.04
+          - platform: linux/arm64
+            architecture: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      IMAGE: ${{ needs.resolve-published.outputs.image }}
+      INDEX_DIGEST: ${{ needs.resolve-published.outputs.digest }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pull selected platform by immutable digest
+        run: |
+          digest=$(docker buildx imagetools inspect --raw "$IMAGE@$INDEX_DIGEST" | \
+            jq -er --arg arch "$ARCH" \
+              '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest]
+               | if length == 1 then .[0] else error("Expected one matching platform") end')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker pull --platform "$PLATFORM" "$IMAGE@$digest"
+          [[ "$(docker image inspect "$IMAGE@$digest" --format '{{.Os}}/{{.Architecture}}')" == "$PLATFORM" ]]
+          docker tag "$IMAGE@$digest" strongswan-oci-vpn:published
+          mkdir -p published-reports
+          printf 'index=%s@%s\nplatform=%s@%s\n' \
+            "$IMAGE" "$INDEX_DIGEST" "$IMAGE" "$digest" > published-reports/registry-digests.txt
+
+      - name: Install checksum-verified Trivy
+        run: bash scripts/install-trivy.sh "$RUNNER_TEMP/trivy-bin"
+
+      - name: Generate SBOM, report vulnerabilities and enforce policy
+        run: |
+          bash scripts/scan-container.sh "$RUNNER_TEMP/trivy-bin/trivy" \
+            strongswan-oci-vpn:published published-reports
+
+      - name: Upload published-image reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-image-reports-${{ matrix.architecture }}
+          path: published-reports/
+          if-no-files-found: warn
+          retention-days: 30

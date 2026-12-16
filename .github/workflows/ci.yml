@@ -56,6 +56,9 @@ jobs:
       - name: Compose configuration
         run: bash tests/compose-config.sh
 
+      - name: Release promotion unit tests
+        run: python3 -m unittest discover -s tests -p test_release.py -v
+
   terraform:
     name: Terraform validation
     runs-on: ubuntu-26.04
