@@ -1,6 +1,6 @@
 provider "oci" {
-  tenancy_ocid        = var.tenancy_ocid
-  region              = var.region
+  tenancy_ocid = var.tenancy_ocid
+  region       = var.region
 }
 
 data "oci_core_cpe_device_shapes" "all_cpe_shapes" {
@@ -25,7 +25,7 @@ resource "oci_core_ipsec_connection_tunnel_management" "tun_1" {
   ipsec_id  = oci_core_ipsec.ipsec_connection.id
   tunnel_id = data.oci_core_ipsec_connection_tunnels.ipsec_connection_tunnels.ip_sec_connection_tunnels[0].id
   #Optional
-  display_name        = var.tun_1_display_name
+  display_name = var.tun_1_display_name
   # OCI initializes tunnels with static routing; explicitly switch this
   # individual tunnel to BGP and configure its BGP inside interface settings.
   routing             = "BGP"
@@ -33,7 +33,7 @@ resource "oci_core_ipsec_connection_tunnel_management" "tun_1" {
   ike_version         = "V2"
   oracle_can_initiate = "RESPONDER_ONLY"
   dpd_config {
-    dpd_mode          = "RESPOND_ONLY"
+    dpd_mode = "RESPOND_ONLY"
   }
   bgp_session_info {
     customer_bgp_asn      = var.customer_bgp_asn
@@ -45,7 +45,7 @@ resource "oci_core_ipsec_connection_tunnel_management" "tun_1" {
   }
   phase_two_details {
     is_custom_phase_two_config = false
-    is_pfs_enabled = true
+    is_pfs_enabled             = true
   }
 }
 
@@ -53,7 +53,7 @@ resource "oci_core_ipsec_connection_tunnel_management" "tun_2" {
   ipsec_id  = oci_core_ipsec.ipsec_connection.id
   tunnel_id = data.oci_core_ipsec_connection_tunnels.ipsec_connection_tunnels.ip_sec_connection_tunnels[1].id
   #Optional
-  display_name        = var.tun_2_display_name
+  display_name = var.tun_2_display_name
   # OCI initializes tunnels with static routing; explicitly switch this
   # individual tunnel to BGP and configure its BGP inside interface settings.
   routing             = "BGP"
@@ -61,7 +61,7 @@ resource "oci_core_ipsec_connection_tunnel_management" "tun_2" {
   ike_version         = "V2"
   oracle_can_initiate = "RESPONDER_ONLY"
   dpd_config {
-    dpd_mode          = "RESPOND_ONLY"
+    dpd_mode = "RESPOND_ONLY"
   }
   bgp_session_info {
     customer_bgp_asn      = var.customer_bgp_asn
@@ -74,18 +74,18 @@ resource "oci_core_ipsec_connection_tunnel_management" "tun_2" {
   }
   phase_two_details {
     is_custom_phase_two_config = false
-    is_pfs_enabled = true
+    is_pfs_enabled             = true
   }
 }
 
 resource "oci_core_ipsec" "ipsec_connection" {
   #Required
-  compartment_id            = var.compartment_ocid
-  cpe_id                    = oci_core_cpe.cpe.id
-  drg_id                    = var.drg_ocid
+  compartment_id = var.compartment_ocid
+  cpe_id         = oci_core_cpe.cpe.id
+  drg_id         = var.drg_ocid
   # Required when first creating an IPSec connection (the tunnels initially
   # default to STATIC); ignored once both tunnels use BGP via management above.
-  static_routes             = [var.router_prefix]
+  static_routes = [var.router_prefix]
   #Optional
   cpe_local_identifier_type = "HOSTNAME"
   cpe_local_identifier      = var.cpe_identifier

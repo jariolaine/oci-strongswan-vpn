@@ -26,12 +26,14 @@ valid_cidr() {
 }
 
 validate() {
-  [[ "$MTU" =~ ^[0-9]{3,4}$ ]] && (( 10#$MTU >= 576 && 10#$MTU <= 1500 )) || \
+  if ! [[ "$MTU" =~ ^[0-9]{3,4}$ ]] || (( 10#$MTU < 576 || 10#$MTU > 1500 )); then
     fail 'VPN_XFRM_MTU must be between 576 and 1500'
+  fi
   local id key
   for id in "$ID1" "$ID2"; do
-    [[ "$id" =~ ^[1-9][0-9]{0,9}$ ]] && (( 10#$id <= 4294967295 )) || \
+    if ! [[ "$id" =~ ^[1-9][0-9]{0,9}$ ]] || (( 10#$id > 4294967295 )); then
       fail 'XFRM interface IDs must be positive decimal 32-bit integers'
+    fi
   done
   (( 10#$ID1 != 10#$ID2 )) || fail 'The two XFRM interface IDs must differ'
   for key in VPN_OCI_TUN_1_IP VPN_OCI_TUN_2_IP \
@@ -98,7 +100,8 @@ setup() {
       fail "Old VTI $legacy remains; stop the legacy VPN and remove only confirmed stale interfaces"
     fi
   done
-  mkdir -p -m 0700 "$(dirname "$OWNED_FILE")"
+  # Restrict all newly created directories; leave existing parents unchanged.
+  ( umask 077; mkdir -p -- "$(dirname -- "$OWNED_FILE")" )
   if [[ -e "$OWNED_FILE" ]]; then
     # Same container restarted after SIGKILL: marker persisted in its FS.
     # Remove only links previously recorded by this container and with
@@ -113,8 +116,9 @@ setup() {
 
 check() {
   validate
-  match_id "$IF1" "$ID1" && match_id "$IF2" "$ID2" || \
+  if ! match_id "$IF1" "$ID1" || ! match_id "$IF2" "$ID2"; then
     fail 'XFRM interface missing or interface ID mismatch'
+  fi
   ip -4 addr show dev "$IF1" | grep -Fq "${VPN_OCI_TUN_1_LOCAL_CIDR%%/*}" || \
     fail "$IF1 missing inside address"
   ip -4 addr show dev "$IF2" | grep -Fq "${VPN_OCI_TUN_2_LOCAL_CIDR%%/*}" || \

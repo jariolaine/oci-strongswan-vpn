@@ -1,0 +1,6 @@
+# The pinned actionlint version may predate these GitHub-hosted runner labels.
+# This only teaches the linter the labels; it does not configure self-hosted runners.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm

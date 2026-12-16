@@ -1,4 +1,6 @@
 FROM ubuntu:26.04
+LABEL org.opencontainers.image.title="StrongSwan OCI Site-to-Site VPN" \
+      org.opencontainers.image.source="https://github.com/jariolaine/oci-strongswan-vpn"
 
 # Run charon directly with swanctl/VICI; configure route-based VPN over XFRM
 # interfaces managed by xfrm.sh. No legacy starter, VTI or systemd.
