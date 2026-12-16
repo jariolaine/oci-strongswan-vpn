@@ -141,7 +141,7 @@ jobs:
           python3 scripts/promote_release.py --image "$IMAGE" --version "$VERSION" \
             --commit "$GITHUB_SHA" --digest "$DIGEST" "${args[@]}" | tee "$RUNNER_TEMP/promotion.txt"
           {
-            printf '## Published container image\n\n`%s@%s`\n\n' "$IMAGE" "$DIGEST"
+            printf "## Published container image\n\n\`%s@%s\`\n\n" "$IMAGE" "$DIGEST"
             printf 'Platforms: linux/amd64 and linux/arm64\n\n'
             cat "$RUNNER_TEMP/promotion.txt"
           } >> "$GITHUB_STEP_SUMMARY"

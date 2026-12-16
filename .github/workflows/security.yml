@@ -94,7 +94,7 @@ jobs:
           digest=$(docker buildx imagetools inspect "$image:latest" --format '{{json .Manifest}}' | jq -r '.digest')
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           printf 'image=%s\ndigest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
-          printf 'Published image: `%s@%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf "Published image: \`%s@%s\`\n" "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
   scan-published:
     name: Published image scan (${{ matrix.platform }})
