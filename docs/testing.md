@@ -11,83 +11,114 @@ image vulnerability reports. The reusable release workflow repeats
 native build/smoke tests and checks vulnerability policy on the images
 that will actually be published.
 
-## Local validation
+## Local development commands
 
-Run these commands from the repository root with Bash, Docker Engine,
-Docker Compose v2 and Buildx, Actionlint, ShellCheck, Python 3 and
-Terraform available. CI currently uses Terraform 1.17.3, which honors
-the checked-in provider lock file.
+Run from the repository root in a clean development checkout without real
+deployment credentials. Install GNU Make, Bash, Docker Engine with Compose
+v2 and Buildx, Actionlint, ShellCheck, Python 3 and Terraform. CI currently
+uses Terraform 1.17.3. On Ubuntu, Make can be installed with
+`sudo apt-get install make`.
 
-Use a clean development checkout without real deployment `.env`,
-`.tfvars`, state or credentials. In particular, recursive Terraform
-formatting checks can show differences in local secret-bearing files.
+`make` or `make help` lists available commands; it never starts a VPN.
+
+| Command | Purpose |
+| --- | --- |
+| `make lint` | Actionlint, shell syntax and ShellCheck |
+| `make test` | Synthetic Compose configuration and Python unit tests |
+| `make terraform-check` | Format, initialize locked providers, and validate an isolated Terraform copy |
+| `make check` | All lint, test and Terraform checks; no image build |
+| `make build` | Native local development image build |
+| `make smoke` | Build, then run isolated container smoke test |
+| `make scan` | Build, smoke-test and vulnerability-scan the image |
+| `make ci` | Normal CI checks and smoke test on the local architecture |
+
+For a typical change:
 
 ```bash
-actionlint -color
+make check
+make ci
 ```
 
-```bash
-for script in scripts/*.sh tests/*.sh; do
-  bash -n "$script" || break
-done
+`make ci` includes `make check`, so the first command is useful for a
+quick validation before building; running both is not required.
 
-shellcheck -x scripts/*.sh tests/*.sh
-bash tests/compose-config.sh
-python3 -m unittest discover -s tests -p test_release.py -v
-git diff --check
+Run specific checks if troubleshooting:
+
+```bash
+make lint-shell-syntax
+make lint-shellcheck
+make test-compose
+make test-unit
 ```
 
 The Compose test supplies synthetic values and uses `config --quiet`;
-it does not start the VPN. The release-promotion unit tests use mocks
-and do not access or modify GHCR.
+it does not read the generated deployment `.env` or start the VPN.
+Python unit tests use mocks for tag promotion and development commands;
+they do not start real Docker containers or access GHCR or OCI. CI
+invokes the same Make targets directly so the checks cannot drift apart.
+The workflow downloads a pinned, checksum-verified Actionlint binary;
+locally install a trusted compatible Actionlint version (CI uses 1.7.12).
 
 ### Terraform validation
 
-From a clean checkout that does not contain real deployment data:
-
 ```bash
-terraform -chdir=terraform fmt -check -diff -recursive
-terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly
-terraform -chdir=terraform validate
+make terraform-check
 ```
 
-Provider initialization downloads the locked providers. These checks do
-not require applying infrastructure or testing an actual OCI connection.
-Do not run `terraform apply` or `terraform destroy` as part of CI.
+The helper copies root Terraform source files and templates plus the
+tracked provider lock file to a temporary directory, runs `fmt -check
+-diff -recursive`, initializes providers with `-backend=false -input=false
+-lockfile=readonly` and runs `validate`. It removes its temporary copy
+on exit (including failure). It does not copy real `.tfvars`, state,
+plans, `.env` or the existing `.terraform` directory. It overrides
+`TF_DATA_DIR` and clears inherited command-specific CLI flags used by
+these checks. Provider initialization needs network access or an
+appropriately configured local mirror/cache. Do not embed real
+credentials in Terraform source files.
+
+Inspect and fix formatting in the actual tracked source files when
+a formatting check fails. Do not run recursive formatting with diff
+against real secret-bearing input files. Provider/lock updates are a
+separate reviewed operation; see [maintenance](maintenance.md#dependency-updates).
+Never apply or destroy OCI infrastructure as part of CI.
 
 ### Native build and smoke test
 
-Run on a supported Linux architecture:
-
 ```bash
-docker buildx build --pull --load --file Dockerfile \
-  --tag strongswan-oci-vpn:ci .
-
-docker run --rm -i \
-  --network none --cap-drop ALL --security-opt no-new-privileges \
-  --entrypoint /bin/bash strongswan-oci-vpn:ci -s < tests/container-smoke.sh
+make smoke
 ```
 
-The test checks installed commands and scripts, configuration rendering,
-BIRD configuration syntax, restricted file permissions and rejection
-of missing PSKs. It also checks that the unused Pebble binary is absent. It does not start charon, create XFRM links, use host
-networking or access OCI. CI runs this on native AMD64 and ARM64 runners.
+`make build` builds the local `strongswan-oci-vpn:ci` image without pushing.
+Specify `PLATFORM=linux/amd64` or `PLATFORM=linux/arm64` if needed; use a
+native runner for release-quality validation. The explicit platform
+is checked against the locally built image. `make smoke` rebuilds before
+testing; the lower-level `make smoke-image` is for an image already
+built by CI in the same job. Do not run independent builds concurrently
+using this same local tag.
+
+The smoke test checks installed commands and scripts, configuration
+rendering, BIRD syntax, restricted file permissions and rejection of
+missing PSKs. It also checks that the unused Pebble binary is absent.
+It does not start charon, create XFRM links, use host networking or
+access OCI: the test runs with no network, all capabilities dropped,
+and the entrypoint overridden to Bash.
 
 ### Local vulnerability scan
 
-After the native build, use the same checksum-verified Trivy installer
-and scan script as CI. Keep reports outside the repository:
-
 ```bash
-SCAN_DIR=$(mktemp -d)
-bash scripts/install-trivy.sh "$SCAN_DIR/bin"
-bash scripts/scan-container.sh "$SCAN_DIR/bin/trivy" \
-  strongswan-oci-vpn:ci "$SCAN_DIR/reports"
+make scan
 ```
 
-This produces a CycloneDX SBOM, all-severity vulnerability report and
-a blocking fixable HIGH/CRITICAL report. The scanner uses an updated
-vulnerability database, so results can change between runs. See
+This builds and smoke-tests a fresh local image, installs the same
+checksum-verified Trivy binary used in CI, then invokes the existing
+scan policy. The temporary report directory is printed before scanning
+and retained for inspection (remove it manually when no longer needed).
+Use the normal system temporary directory or set `TMPDIR` to a location
+outside the repository.
+
+Reports include a CycloneDX SBOM, all-severity vulnerability JSON, and a
+blocking fixable HIGH/CRITICAL report. The scanner uses an updated
+vulnerability database, so results can change between runs. See the
 [release vulnerability policy](releasing.md#vulnerability-policy).
 
 ## Limits of CI

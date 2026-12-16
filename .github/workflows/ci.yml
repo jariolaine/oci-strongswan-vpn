@@ -42,22 +42,19 @@ jobs:
             --output "$archive"
           printf '%s  %s\n' 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 "$archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" -color
+          make lint-workflows ACTIONLINT="$RUNNER_TEMP/actionlint"
 
       - name: Shell syntax
-        run: |
-          for script in scripts/*.sh tests/*.sh; do
-            bash -n "$script"
-          done
+        run: make lint-shell-syntax
 
       - name: ShellCheck
-        run: shellcheck -x scripts/*.sh tests/*.sh
+        run: make lint-shellcheck
 
       - name: Compose configuration
-        run: bash tests/compose-config.sh
+        run: make test-compose
 
-      - name: Release promotion unit tests
-        run: python3 -m unittest discover -s tests -p test_release.py -v
+      - name: Python unit tests
+        run: make test-unit
 
   terraform:
     name: Terraform validation
@@ -65,10 +62,6 @@ jobs:
     timeout-minutes: 15
     env:
       TF_IN_AUTOMATION: 'true'
-    defaults:
-      run:
-        shell: bash
-        working-directory: terraform
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,14 +72,8 @@ jobs:
           terraform_version: '1.17.3'
           terraform_wrapper: false
 
-      - name: Terraform format
-        run: terraform fmt -check -diff -recursive
-
-      - name: Initialize providers without a backend
-        run: terraform init -backend=false -input=false -lockfile=readonly -no-color
-
-      - name: Terraform validate
-        run: terraform validate -no-color
+      - name: Terraform format and validate in isolation
+        run: make terraform-check
 
   build-platform:
     name: Native build and smoke test (${{ matrix.platform }})
@@ -109,19 +96,12 @@ jobs:
       - name: Build native container
         env:
           PLATFORM: ${{ matrix.platform }}
-        run: |
-          docker buildx build --platform "$PLATFORM" --pull --load \
-            --file Dockerfile --tag strongswan-oci-vpn:ci .
-          actual=$(docker image inspect strongswan-oci-vpn:ci --format '{{.Os}}/{{.Architecture}}')
-          [[ "$actual" == "$PLATFORM" ]]
+        run: make build
 
       - name: Smoke test in an isolated container
         env:
           PLATFORM: ${{ matrix.platform }}
-        run: |
-          docker run --rm -i --platform "$PLATFORM" \
-            --network none --cap-drop ALL --security-opt no-new-privileges \
-            --entrypoint /bin/bash strongswan-oci-vpn:ci -s < tests/container-smoke.sh
+        run: make smoke-image
 
   required:
     name: CI required

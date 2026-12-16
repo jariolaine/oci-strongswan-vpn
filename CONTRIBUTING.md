@@ -15,7 +15,7 @@ routing or process supervision.
 3. Make the smallest coherent change and update relevant documentation and
    tests. Use clear commit messages such as `fix: validate XFRM interface IDs`
    or `docs: clarify deployment prerequisites`.
-4. Follow [local testing](docs/testing.md). Do not use actual VPN credentials
+4. Run `make check` and, for runtime changes, `make ci`. See [local testing](docs/testing.md) and [maintenance](docs/maintenance.md). Do not use actual VPN credentials
    or Terraform state for CI or a public pull request.
 5. Push your branch and open a PR targeting main. Include the problem,
    the change, how it was validated and any operational/security impact.
