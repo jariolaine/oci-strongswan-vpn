@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      checks: read
+      actions: read
     outputs:
       version: ${{ steps.meta.outputs.version }}
       image: ${{ steps.meta.outputs.image }}
@@ -40,16 +40,15 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_ACTION: ${{ github.event.action }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
-          gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
-            -f 'check_name=CI required' -f 'filter=latest' | \
-            jq -e '[.check_runs[] | select(.name == "CI required" and .app.slug == "github-actions")]
-              | sort_by(.id) | last | .status == "completed" and .conclusion == "success"'
+          python3 -B scripts/check_release.py preflight \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --default-branch "$DEFAULT_BRANCH" --event "$GITHUB_EVENT_NAME" \
+            --action "$RELEASE_ACTION" --prerelease "$RELEASE_PRERELEASE" \
+            --tag "$RELEASE_TAG" --ref "$GITHUB_REF"
           printf 'version=%s\nimage=ghcr.io/%s\n' "${RELEASE_TAG#v}" "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
   build-amd64:

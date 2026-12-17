@@ -6,6 +6,8 @@ on:
   pull_request:
     paths:
       - 'Dockerfile'
+      - 'Makefile'
+      - 'docker-compose*.yml'
       - 'config/**'
       - '.dockerignore'
       - '.github/workflows/**'
@@ -65,6 +67,7 @@ jobs:
         run: bash scripts/install-trivy.sh "$RUNNER_TEMP/trivy-bin"
 
       - name: Generate SBOM, report vulnerabilities and enforce policy
+        id: scan
         run: |
           bash scripts/scan-container.sh "$RUNNER_TEMP/trivy-bin/trivy" "$IMAGE" security-reports
 
@@ -77,6 +80,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Summarize refreshed-image scan
+        if: always()
+        env:
+          SCAN_RESULT: ${{ steps.scan.outcome }}
+        run: |
+          {
+            printf '## Refreshed image scan: %s\n\nPlatform: %s\n\nImage: %s\n\n' "$SCAN_RESULT" "$PLATFORM" "$IMAGE"
+            if [[ -s security-reports/image-id.txt ]]; then
+              printf 'Local image ID: %s\n\n' "$(cat security-reports/image-id.txt)"
+            fi
+            echo 'Policy: block fixable HIGH/CRITICAL; review all findings in the report artifact.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # StrongSwan already has public releases. Missing latest or registry errors fail
+  # closed; do not silently treat an unavailable published image as clean.
   resolve-published:
     name: Resolve current public latest image by digest
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -85,15 +103,27 @@ jobs:
     outputs:
       image: ${{ steps.index.outputs.image }}
       digest: ${{ steps.index.outputs.digest }}
+      amd64_digest: ${{ steps.index.outputs.amd64_digest }}
+      arm64_digest: ${{ steps.index.outputs.arm64_digest }}
     steps:
-      - name: Resolve latest once for both platforms
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve latest once and validate both Linux platform descriptors
         id: index
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          digest=$(docker buildx imagetools inspect "$image:latest" --format '{{json .Manifest}}' | jq -r '.digest')
+          digest=$(docker buildx imagetools inspect "$image:latest" --format '{{json .Manifest}}' | jq -er '.digest')
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          printf 'image=%s\ndigest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
-          printf "Published image: \`%s@%s\`\n" "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          platforms=$(docker buildx imagetools inspect --raw "$image@$digest" | \
+            python3 -B scripts/check_release.py published-platforms)
+          amd64=$(jq -er '.amd64' <<< "$platforms")
+          arm64=$(jq -er '.arm64' <<< "$platforms")
+          printf 'image=%s\ndigest=%s\namd64_digest=%s\narm64_digest=%s\n' \
+            "$image" "$digest" "$amd64" "$arm64" >> "$GITHUB_OUTPUT"
+          printf '## Published index\n\n%s@%s\n\nAMD64: %s\n\nARM64: %s\n' \
+            "$image" "$digest" "$amd64" "$arm64" >> "$GITHUB_STEP_SUMMARY"
 
   scan-published:
     name: Published image scan (${{ matrix.platform }})
@@ -109,12 +139,15 @@ jobs:
             architecture: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       IMAGE: ${{ needs.resolve-published.outputs.image }}
       INDEX_DIGEST: ${{ needs.resolve-published.outputs.digest }}
+      AMD64_DIGEST: ${{ needs.resolve-published.outputs.amd64_digest }}
+      ARM64_DIGEST: ${{ needs.resolve-published.outputs.arm64_digest }}
       PLATFORM: ${{ matrix.platform }}
       ARCH: ${{ matrix.architecture }}
+      LOCAL_IMAGE: strongswan-oci-vpn:published
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,25 +155,26 @@ jobs:
 
       - name: Pull selected platform by immutable digest
         run: |
-          digest=$(docker buildx imagetools inspect --raw "$IMAGE@$INDEX_DIGEST" | \
-            jq -er --arg arch "$ARCH" \
-              '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest]
-               | if length == 1 then .[0] else error("Expected one matching platform") end')
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          docker pull --platform "$PLATFORM" "$IMAGE@$digest"
-          [[ "$(docker image inspect "$IMAGE@$digest" --format '{{.Os}}/{{.Architecture}}')" == "$PLATFORM" ]]
-          docker tag "$IMAGE@$digest" strongswan-oci-vpn:published
+          case "$ARCH" in
+            amd64) digest="$AMD64_DIGEST" ;;
+            arm64) digest="$ARM64_DIGEST" ;;
+            *) echo 'Unsupported architecture' >&2; exit 1 ;;
+          esac
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           mkdir -p published-reports
           printf 'index=%s@%s\nplatform=%s@%s\n' \
             "$IMAGE" "$INDEX_DIGEST" "$IMAGE" "$digest" > published-reports/registry-digests.txt
+          docker pull --platform "$PLATFORM" "$IMAGE@$digest"
+          [[ "$(docker image inspect "$IMAGE@$digest" --format '{{.Os}}/{{.Architecture}}')" == "$PLATFORM" ]]
+          docker tag "$IMAGE@$digest" "$LOCAL_IMAGE"
 
       - name: Install checksum-verified Trivy
         run: bash scripts/install-trivy.sh "$RUNNER_TEMP/trivy-bin"
 
       - name: Generate SBOM, report vulnerabilities and enforce policy
+        id: scan
         run: |
-          bash scripts/scan-container.sh "$RUNNER_TEMP/trivy-bin/trivy" \
-            strongswan-oci-vpn:published published-reports
+          bash scripts/scan-container.sh "$RUNNER_TEMP/trivy-bin/trivy" "$LOCAL_IMAGE" published-reports
 
       - name: Upload published-image reports
         if: always()
@@ -150,3 +184,20 @@ jobs:
           path: published-reports/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Summarize published-image scan
+        if: always()
+        env:
+          SCAN_RESULT: ${{ steps.scan.outcome }}
+        run: |
+          {
+            printf '## Published image scan: %s\n\nPlatform: %s\n\n' "$SCAN_RESULT" "$PLATFORM"
+            if [[ -s published-reports/registry-digests.txt ]]; then
+              cat published-reports/registry-digests.txt
+              printf '\n'
+            fi
+            if [[ -s published-reports/image-id.txt ]]; then
+              printf 'Local image ID: %s\n\n' "$(cat published-reports/image-id.txt)"
+            fi
+            echo 'Policy: block fixable HIGH/CRITICAL; findings refer to the currently published digest, not a rebuild.'
+          } >> "$GITHUB_STEP_SUMMARY"
