@@ -56,6 +56,8 @@ jobs:
           docker buildx build --platform "$PLATFORM" --pull --load \
             --file Dockerfile --tag "$IMAGE" .
           [[ "$(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}}')" == "$PLATFORM" ]]
+          docker image inspect "$IMAGE" --format '{{json .Config.Labels}}' | \
+            python3 -B scripts/image_metadata.py verify-labels --version dev --revision unknown
 
       - name: Smoke test in an isolated container
         run: |

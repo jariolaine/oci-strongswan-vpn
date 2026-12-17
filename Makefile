@@ -10,12 +10,13 @@ export ACTIONLINT PLATFORM
 # Keep the development image separate from Compose and registry deployment tags.
 override DEV_IMAGE := strongswan-oci-vpn:ci
 
-.PHONY: help lint lint-workflows lint-shell-syntax lint-shellcheck test test-compose test-unit terraform-check check build smoke smoke-image scan ci
+.PHONY: help lint lint-workflows lint-shell-syntax lint-shellcheck test test-compose test-unit test-context terraform-check check build smoke smoke-image scan ci
 
 help:
 	@printf '%s\n' \
 		'make lint             Workflow and shell linting' \
 		'make test             Synthetic Compose and Python unit tests' \
+		'make test-context     Verify Docker build context with synthetic files' \
 		'make terraform-check  Format, init and validate an isolated Terraform copy' \
 		'make check            Lint, test and Terraform validation' \
 		'make build            Build local development image (native by default)' \
@@ -45,6 +46,9 @@ test-compose:
 test-unit:
 	python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 
+test-context:
+	bash tests/build-context.sh
+
 terraform-check:
 	bash scripts/check-terraform.sh
 
@@ -59,7 +63,9 @@ build:
 	docker buildx build "$${args[@]}" --pull --load --file Dockerfile --tag "$(DEV_IMAGE)" .; \
 	actual=$$(docker image inspect "$(DEV_IMAGE)" --format '{{.Os}}/{{.Architecture}}'); \
 	[[ "$$actual" == linux/amd64 || "$$actual" == linux/arm64 ]]; \
-	if [[ -n "$${PLATFORM}" ]]; then [[ "$$actual" == "$${PLATFORM}" ]]; fi
+	if [[ -n "$${PLATFORM}" ]]; then [[ "$$actual" == "$${PLATFORM}" ]]; fi; \
+	docker image inspect "$(DEV_IMAGE)" --format '{{json .Config.Labels}}' | \
+		python3 -B scripts/image_metadata.py verify-labels --version dev --revision unknown
 
 # CI invokes smoke-image after a successful separate build step.
 # Prefer smoke locally, so the existing tag cannot accidentally be stale.
@@ -80,4 +86,4 @@ scan: smoke
 	bash scripts/install-trivy.sh "$$scan_dir/bin"; \
 	bash scripts/scan-container.sh "$$scan_dir/bin/trivy" "$(DEV_IMAGE)" "$$scan_dir/reports"
 
-ci: check smoke
+ci: check test-context smoke

@@ -109,15 +109,26 @@ jobs:
           [[ "$ARM64_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           [[ "$AMD64_DIGEST" != "$ARM64_DIGEST" ]]
           candidate="$IMAGE:candidate-index-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          docker buildx imagetools create --tag "$candidate" \
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          # Generate annotations before creating the final digest. Fail if
+          # metadata generation fails; do not silently create an unannotated index.
+          python3 -B scripts/image_metadata.py annotations \
+            --source "$source" --version "$VERSION" --revision "$GITHUB_SHA" > "$RUNNER_TEMP/index-annotations.txt"
+          mapfile -t annotations < "$RUNNER_TEMP/index-annotations.txt"
+          annotation_args=()
+          for annotation in "${annotations[@]}"; do
+            annotation_args+=(--annotation "$annotation")
+          done
+          docker buildx imagetools create --tag "$candidate" "${annotation_args[@]}" \
             "$IMAGE@$AMD64_DIGEST" "$IMAGE@$ARM64_DIGEST"
-          digest=$(docker buildx imagetools inspect "$candidate" --format '{{json .Manifest}}' | jq -r '.digest')
+          digest=$(docker buildx imagetools inspect "$candidate" --format '{{json .Manifest}}' | jq -er '.digest')
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          # Verify the annotations and exact tested descriptors by digest,
+          # before attesting the final index or promoting any release aliases.
           docker buildx imagetools inspect --raw "$IMAGE@$digest" | \
-            jq -e --arg amd64 "$AMD64_DIGEST" --arg arm64 "$ARM64_DIGEST" \
-            '(.manifests | length) == 2 and
-             any(.manifests[]; .platform.os == "linux" and .platform.architecture == "amd64" and .digest == $amd64) and
-             any(.manifests[]; .platform.os == "linux" and .platform.architecture == "arm64" and .digest == $arm64)'
+            python3 -B scripts/image_metadata.py verify-index \
+              --source "$source" --version "$VERSION" --revision "$GITHUB_SHA" \
+              --amd64 "$AMD64_DIGEST" --arm64 "$ARM64_DIGEST"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Attest the assembled index

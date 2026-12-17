@@ -1,14 +1,42 @@
+# Local environment and credentials (commit sanitized examples only).
 .env
 .env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Terraform local inputs, caches, state and plans.
 **/.terraform/
 **/*.tfstate
 **/*.tfstate.*
 **/*.tfplan
 **/*.tfvars
+**/*.tfvars.*
+!*.tfvars.example
+!*.tfvars.json.example
+.terraformrc
+terraform.rc
 crash.log
-**/*.tfvars.json
-**/*.tfvars.backup
+crash.*.log
 
-# Python caches
+# Language and editor caches.
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+coverage/
+.cache/
+.idea/
+.DS_Store
+
+# Generated local reports and diagnostics.
+*.log
+ci-diagnostics/
+security-reports/
+published-reports/
+release-reports/

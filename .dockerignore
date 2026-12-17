@@ -1,28 +1,19 @@
-.env
-.env.*
-.git
-terraform/
-# Only the container runtime scripts are needed in the build context.
-scripts/*
+# Deny by default. Allow only the Dockerfile and explicit runtime inputs.
+# Local environment, Terraform state, credentials and development files
+# are excluded even when new files or directories are added.
+**
+!Dockerfile
+
+# Re-exclude directory contents after opening the parent for traversal.
+!config/
+config/**
+!config/bird.conf.template
+!config/charon.conf
+!config/swanctl.conf.template
+
+!scripts/
+scripts/**
 !scripts/entrypoint.sh
 !scripts/render-config.sh
 !scripts/snat.sh
 !scripts/xfrm.sh
-**/*.tfstate*
-**/*.tfvars
-**/.terraform/
-
-# Not needed for the runtime image
-README.md
-Makefile
-docs/
-*.code-workspace
-
-# Host-only tests, not needed in runtime image
-tests/
-
-__pycache__/
-*.pyc
-
-# GitHub workflow files are not needed in the image.
-.github/

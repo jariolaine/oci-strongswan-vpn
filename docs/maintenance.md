@@ -68,8 +68,9 @@ existing Trivy gate to make a run pass.
 2. Follow the [release procedure](releasing.md#release-procedure) using a
    new unused tag, publish the GitHub Release, and wait for successful
    image promotion and attestations.
-3. Inspect the released index and verify its build provenance. Record the
-   immutable index digest for deployment and rollback.
+3. Inspect the released index, OCI annotations and platform descriptors,
+   and verify its build provenance. Record the immutable index digest
+   for deployment and rollback.
 4. Review retained candidate tags and old images manually. Do not delete
    a manifest still referenced by a released index, an alias, or an active
    deployment. Never overwrite an existing fixed release tag to repair a
@@ -79,6 +80,20 @@ There is no automatic registry cleanup, release creation, deployment, or
 Terraform apply/destroy Make target. Keep production credentials and
 recovery information outside Git, and verify live connectivity after
 image changes using [verification](verification.md).
+
+## Build context and metadata
+
+- Keep runtime COPY paths and the default-deny `.dockerignore` in sync.
+  Review additional allowed files carefully; do not allow whole source
+  directories. Run `make test-context` after changing the build context.
+- Keep local keys, environment files, Terraform state/inputs and disposable
+  reports untracked. Commit sanitized examples and the provider lock file.
+  Ignore rules are not a substitute for checking staged changes for secrets:
+  already tracked files remain tracked even if an ignore rule matches.
+- Update the Dockerfile's OCI label contract and
+  `scripts/image_metadata.py` together if project metadata changes.
+  The final release index must be annotated and verified before attestation,
+  not modified after its digest has been attested.
 
 ## Standard command vocabulary
 

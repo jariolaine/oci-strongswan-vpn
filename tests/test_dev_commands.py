@@ -14,7 +14,18 @@ args = sys.argv[1:]
 with open(os.environ["MOCK_LOG"], "a") as out:
     print(json.dumps(args), file=out)
 if args[:2] == ["image", "inspect"]:
-    print(os.environ.get("MOCK_PLATFORM", "linux/amd64"))
+    if args[-1] == "{{json .Config.Labels}}":
+        labels = {
+            "title": "StrongSwan OCI VPN",
+            "description": "Dual-tunnel OCI IPsec VPN gateway with BIRD BGP and XFRM",
+            "source": "https://github.com/jariolaine/oci-strongswan-vpn",
+            "url": "https://github.com/jariolaine/oci-strongswan-vpn",
+            "licenses": "MIT", "version": os.environ.get("MOCK_VERSION", "dev"),
+            "revision": "unknown",
+        }
+        print(json.dumps({"org.opencontainers.image." + key: value for key, value in labels.items()}))
+    else:
+        print(os.environ.get("MOCK_PLATFORM", "linux/amd64"))
 elif args[:2] == ["buildx", "build"]:
     sys.exit(int(os.environ.get("MOCK_BUILD_STATUS", "0")))
 elif args and args[0] == "run":
@@ -103,11 +114,13 @@ class DevelopmentCommands(unittest.TestCase):
         result = self.invoke(["make", "smoke", "PLATFORM=linux/arm64"],
                              MOCK_PLATFORM="linux/arm64")
         self.assertEqual(result.returncode, 0, result.stderr)
-        build, inspect1, inspect2, run = self.records()
+        build, inspect1, labels, inspect2, run = self.records()
         self.assertEqual(build, ["buildx", "build", "--platform", "linux/arm64",
                                  "--pull", "--load", "--file", "Dockerfile",
                                  "--tag", "strongswan-oci-vpn:ci", "."])
         self.assertEqual(inspect1, inspect2)
+        self.assertEqual(labels, ["image", "inspect", "strongswan-oci-vpn:ci",
+                                  "--format", "{{json .Config.Labels}}"])
         self.assertEqual(run, ["run", "--rm", "-i", "--platform", "linux/arm64",
                                "--network", "none", "--cap-drop", "ALL",
                                "--security-opt", "no-new-privileges",
@@ -125,6 +138,13 @@ class DevelopmentCommands(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(self.records()), 2)
 
+    def test_wrong_development_metadata_prevents_smoke(self):
+        result = self.invoke(["make", "smoke"], MOCK_VERSION="1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing or mismatched OCI metadata", result.stderr)
+        self.assertEqual(len(self.records()), 3)
+        self.assertNotIn("run", [entry[0] for entry in self.records()])
+
     def test_smoke_failure_propagates(self):
         result = self.invoke(["make", "smoke"], MOCK_RUN_STATUS="1")
         self.assertNotEqual(result.returncode, 0)
@@ -135,6 +155,7 @@ class DevelopmentCommands(unittest.TestCase):
         (checkout / "scripts").mkdir(parents=True)
         (checkout / "tests").mkdir()
         shutil.copy2(ROOT / "Makefile", checkout / "Makefile")
+        shutil.copy2(ROOT / "scripts/image_metadata.py", checkout / "scripts/image_metadata.py")
         (checkout / "tests/container-smoke.sh").write_text("#!/bin/bash\n")
         (checkout / "scripts/install-trivy.sh").write_text(
             'mkdir -p "$1"; touch "$1/trivy"\n')
