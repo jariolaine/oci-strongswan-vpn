@@ -12,7 +12,7 @@ checks, not production actions. For deployment or rollback, follow
 | Each PR | CI required, applicable security scans, focused diff, tests and documentation |
 | Weekly | Dependabot PRs, scheduled security reports, GitHub advisories and upstream dependency notices |
 | Before a release | Current main commit, successful CI and security runs, new version tag, image digests and attestations |
-| Periodically | Access permissions, branch/tag protections, obsolete candidate tags, documentation links, host updates and recovery readiness |
+| Periodically | Access permissions, branch/tag protections, obsolete candidate/checkpoint tags, documentation links, host updates and recovery readiness |
 | On a security finding | Affected packages/versions, fix availability, exposure, update and verification |
 
 Do not merge dependency PRs or promote release artifacts solely because an
@@ -71,10 +71,12 @@ existing Trivy gate to make a run pass.
 3. Inspect the released index, OCI annotations and platform descriptors,
    and verify its build provenance. Record the immutable index digest
    for deployment and rollback.
-4. Review retained candidate tags and old images manually. Do not delete
-   a manifest still referenced by a released index, an alias, or an active
-   deployment. Never overwrite an existing fixed release tag to repair a
-   failed workflow.
+4. Review retained candidate and verified-index checkpoint tags manually.
+   Preserve checkpoints for incomplete releases and avoid deleting a
+   manifest still referenced by a released index, alias, or active
+   deployment. Recover only the original attested digest using the
+   [recovery procedure](releasing.md#recovering-an-interrupted-release).
+   Never overwrite a fixed release tag to repair a failed workflow.
 
 There is no automatic registry cleanup, release creation, deployment, or
 Terraform apply/destroy Make target. Keep production credentials and

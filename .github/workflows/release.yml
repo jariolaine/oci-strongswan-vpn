@@ -29,6 +29,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       image: ${{ steps.meta.outputs.image }}
+      recovery_digest: ${{ steps.recovery.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,8 +52,22 @@ jobs:
             --tag "$RELEASE_TAG" --ref "$GITHUB_REF"
           printf 'version=%s\nimage=ghcr.io/%s\n' "${RELEASE_TAG#v}" "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
+      - name: Discover existing release index or verified checkpoint
+        id: recovery
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          digest=$(python3 -B scripts/recover_release.py discover \
+            --image "$IMAGE" --version "$VERSION" --commit "$GITHUB_SHA")
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          if [[ -n "$digest" ]]; then
+            printf 'Existing release index found: %s\n' "$digest"
+          fi
+
   build-amd64:
     needs: preflight
+    if: needs.preflight.outputs.recovery_digest == ''
     uses: ./.github/workflows/release-build.yml
     with:
       runner: ubuntu-26.04
@@ -66,6 +81,7 @@ jobs:
 
   build-arm64:
     needs: preflight
+    if: needs.preflight.outputs.recovery_digest == ''
     uses: ./.github/workflows/release-build.yml
     with:
       runner: ubuntu-26.04-arm
@@ -80,8 +96,13 @@ jobs:
   publish:
     name: Assemble, attest and publish verified index
     needs: [preflight, build-amd64, build-arm64]
+    if: >-
+      ${{ !cancelled() && needs.preflight.result == 'success' &&
+          ((needs.preflight.outputs.recovery_digest != '' &&
+            needs.build-amd64.result == 'skipped' && needs.build-arm64.result == 'skipped') ||
+           (needs.build-amd64.result == 'success' && needs.build-arm64.result == 'success')) }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       packages: write
@@ -92,6 +113,7 @@ jobs:
       VERSION: ${{ needs.preflight.outputs.version }}
       AMD64_DIGEST: ${{ needs.build-amd64.outputs.digest }}
       ARM64_DIGEST: ${{ needs.build-arm64.outputs.digest }}
+      PREFLIGHT_RECOVERY: ${{ needs.preflight.outputs.recovery_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,7 +124,26 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
+      - name: Recheck registry and verify existing release attestations
+        id: recovery
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Preflight may not rerun when only failed jobs are retried.
+          digest=$(python3 -B scripts/recover_release.py discover \
+            --image "$IMAGE" --version "$VERSION" --commit "$GITHUB_SHA")
+          if [[ -n "$PREFLIGHT_RECOVERY" && "$digest" != "$PREFLIGHT_RECOVERY" ]]; then
+            echo 'Release references changed after preflight; refusing publication' >&2
+            exit 1
+          fi
+          if [[ -n "$digest" ]]; then
+            python3 -B scripts/recover_release.py verify \
+              --image "$IMAGE" --version "$VERSION" --commit "$GITHUB_SHA" --digest "$digest"
+          fi
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
       - name: Assemble and verify index from the tested platform digests
+        if: steps.recovery.outputs.digest == ''
         id: index
         run: |
           [[ "$AMD64_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -132,6 +173,7 @@ jobs:
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Attest the assembled index
+        if: steps.recovery.outputs.digest == ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
@@ -139,10 +181,18 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
+      - name: Record verified index checkpoint before promotion
+        env:
+          DIGEST: ${{ steps.recovery.outputs.digest || steps.index.outputs.digest }}
+        run: |
+          python3 -B scripts/recover_release.py checkpoint \
+            --image "$IMAGE" --version "$VERSION" --commit "$GITHUB_SHA" --digest "$DIGEST"
+
       - name: Promote verified index without overwriting fixed version tags
         env:
-          DIGEST: ${{ steps.index.outputs.digest }}
+          DIGEST: ${{ steps.recovery.outputs.digest || steps.index.outputs.digest }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RECOVERY_DIGEST: ${{ steps.recovery.outputs.digest }}
         run: |
           [[ "$GITHUB_REF_NAME" == "v$VERSION" ]]
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
@@ -153,6 +203,9 @@ jobs:
           {
             printf "## Published container image\n\n\`%s@%s\`\n\n" "$IMAGE" "$DIGEST"
             printf 'Platforms: linux/amd64 and linux/arm64\n\n'
+            if [[ -n "$RECOVERY_DIGEST" ]]; then
+              printf 'Recovered the previously attested index without replacing it.\n\n'
+            fi
             cat "$RUNNER_TEMP/promotion.txt"
           } >> "$GITHUB_STEP_SUMMARY"
 
