@@ -46,8 +46,10 @@ existing Trivy gate to make a run pass.
 ## Security reporting and remediation
 
 - Review scheduled scan results for both rebuilt and currently published
-  latest platform images. Reports are kept as Actions artifacts for 30 days.
-  Scheduled scans do not cover every historical version.
+  latest platform images. Job summaries identify scan outcomes and local
+  image IDs; published-image reports also record index and platform
+  digests. Reports are kept as Actions artifacts for 30 days. Scheduled
+  scans do not cover every historical version.
 - Inspect blocking or new findings in the uploaded vulnerability reports.
   Update affected packages or base images, or remove verified unused
   components; document the reasoning and re-run both platform checks.
@@ -60,7 +62,9 @@ existing Trivy gate to make a run pass.
 ## Release and registry maintenance
 
 1. Merge all intentional changes and verify the exact main commit passed
-   CI and applicable security checks.
+   CI and applicable security checks. Require the latest applicable main
+   push/manual CI run and its actual **CI required** job, not a feature
+   branch or pull request check.
 2. Follow the [release procedure](releasing.md#release-procedure) using a
    new unused tag, publish the GitHub Release, and wait for successful
    image promotion and attestations.

@@ -51,6 +51,7 @@ jobs:
           ARCH: ${{ inputs.architecture }}
         run: |
           [[ "$GITHUB_EVENT_NAME" == release ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           [[ "$GITHUB_REF" == "refs/tags/v$VERSION" ]]
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$ARCH" == amd64 || "$ARCH" == arm64 ]]
@@ -84,10 +85,29 @@ jobs:
       - name: Install checksum-verified Trivy
         run: bash scripts/install-trivy.sh "$RUNNER_TEMP/trivy-bin"
 
-      - name: Generate SBOM, report vulnerabilities and enforce policy
+      - name: Scan and enforce policy on exact tested candidate
+        id: scan
+        env:
+          TESTED_ID: ${{ steps.build.outputs.image_id }}
         run: |
+          [[ "$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Id}}')" == "$TESTED_ID" ]]
           bash scripts/scan-container.sh "$RUNNER_TEMP/trivy-bin/trivy" \
             "$CANDIDATE_IMAGE" release-reports
+          [[ "$(cat release-reports/image-id.txt)" == "$TESTED_ID" ]]
+
+      - name: Summarize release candidate scan
+        if: always()
+        env:
+          SCAN_RESULT: ${{ steps.scan.outcome }}
+        run: |
+          {
+            printf '## Release candidate scan: %s\n\nPlatform: %s\n\nImage: %s\n\n' \
+              "$SCAN_RESULT" "$PLATFORM" "$CANDIDATE_IMAGE"
+            if [[ -s release-reports/image-id.txt ]]; then
+              printf 'Local image ID: %s\n\n' "$(cat release-reports/image-id.txt)"
+            fi
+            echo 'Policy: block fixable HIGH/CRITICAL; see release reports for all findings.'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload platform release reports
         if: always()
@@ -116,15 +136,9 @@ jobs:
           docker push "$candidate" | tee "$RUNNER_TEMP/ghcr-push.log"
           digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) .*/\1/p' "$RUNNER_TEMP/ghcr-push.log" | tail -n 1)
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          # Docker's containerd store uses the manifest digest as the image ID.
-          # The classic image store uses the configuration digest instead.
-          # Require a single-platform manifest matching the tested image.
+          # Accept the classic config ID or the containerd manifest ID.
           docker buildx imagetools inspect --raw "$IMAGE@$digest" | \
-            jq -e --arg id "$TESTED_ID" --arg manifest "$digest" \
-              '(.schemaVersion == 2) and
-              (.config.digest // "" | test("^sha256:[a-f0-9]{64}$")) and
-              (.layers | type == "array") and
-              ($manifest == $id or .config.digest == $id)'
+            python3 -B scripts/check_release.py platform-manifest --digest "$digest" --tested-id "$TESTED_ID"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Attest platform build provenance

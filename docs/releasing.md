@@ -11,10 +11,17 @@ Keep CI, security reporting and publication separate.
 - `security.yml`: scan refreshed native images on main, relevant pull
   requests, manual runs and a weekly schedule (Monday 04:15 UTC). Scheduled
   and manual runs additionally resolve the existing public `latest` index
-  once and scan both published platform manifests by digest. No GHCR writes.
+  once, validate exactly one distinct descriptor for each target Linux
+  architecture, and scan both published platform manifests by digest. Missing
+  images or invalid descriptors fail the workflow. No GHCR writes.
 - `release.yml`: publish stable GitHub Releases only. The tagged commit
-  must be on the default branch's history and have a successful **CI
-  required** check. Reusable `release-build.yml` builds, smoke-tests and
+  must be on the default branch's history. Preflight requires the exact
+  checked-out release commit and the newest applicable default-branch
+  `ci.yml` push or manual run for that SHA, with a successful workflow
+  conclusion and exactly one successful **CI required** job in its current
+  attempt. A pull request check or an older successful run cannot substitute
+  for this gate. The preflight uses read-only Actions permissions.
+  Reusable `release-build.yml` builds, smoke-tests and
   scans the exact candidate image on each native architecture, then pushes
   and verifies that its registry manifest references the tested image ID.
 
@@ -48,7 +55,16 @@ digest in `scripts/install-trivy.sh`; Dependabot does not update that script.
    ```
 
    The working tree must be clean and the two commit SHAs must match.
-   Check the successful Actions runs for the exact commit before continuing.
+   Check the successful Actions runs for the exact commit before continuing:
+
+   ```bash
+   gh run list --workflow ci.yml --branch main --commit "$(git rev-parse HEAD)"
+   ```
+
+   The newest applicable push or manual run must be completed and successful,
+   including its **CI required** job. If it is missing, queued, in progress,
+   cancelled or failed, resolve the problem and wait for a successful run.
+   Do not rely on the CI run for the unmerged feature branch.
 3. Choose a new, unused semantic version of the form `vMAJOR.MINOR.PATCH`.
    Replace the placeholder below with the intended version. Check that the
    tag has never been used and does not already exist locally or remotely.
@@ -111,7 +127,13 @@ without deleting a manifest still referenced by a released index or alias.
 Trivy scans the local image and generates a CycloneDX SBOM, a JSON report
 of all detected vulnerability severities, and a table of fixable HIGH and
 CRITICAL vulnerabilities. The latter blocks the release if any are found.
-Unfixed vulnerabilities remain in the full report. Scanner errors also
+Unfixed vulnerabilities remain in the full report. All three reports use
+a fresh private vulnerability database cache, reused only within the scan.
+The scanner records and rechecks the local image ID, rejects stale report
+files, and validates report presence and JSON structure. Release scans
+also confirm the recorded ID matches the tested candidate. Each scan job
+summarizes its result and retains available reports even when it fails.
+Scanner errors, changed image identity, malformed or missing reports also
 fail the job; do not lower severity or disable the gate to bypass a
 failure. Review the uploaded reports, update the base image or affected
 packages (or remove a demonstrably unused component), review the results,

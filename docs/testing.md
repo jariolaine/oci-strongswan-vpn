@@ -1,8 +1,9 @@
 # Testing
 
 The [CI workflow](../.github/workflows/ci.yml) runs workflow linting,
-shell syntax and ShellCheck, Compose interpolation, release-promotion unit
-tests, Terraform formatting and validation, native AMD64 and ARM64
+shell syntax and ShellCheck, Compose interpolation, release-policy,
+release-promotion, security-scanner and development-command unit tests,
+Terraform formatting and validation, native AMD64 and ARM64
 container builds, and isolated smoke tests. The aggregate **CI required**
 check must succeed before merging to main.
 
@@ -53,8 +54,11 @@ make test-unit
 
 The Compose test supplies synthetic values and uses `config --quiet`;
 it does not read the generated deployment `.env` or start the VPN.
-Python unit tests use mocks for tag promotion and development commands;
-they do not start real Docker containers or access GHCR or OCI. CI
+Python unit tests exercise release preflight (including Git ancestry in a
+temporary repository), workflow-run identity, published platform descriptors,
+scanner failures, the installer, tag promotion and development commands.
+They use local test fixtures and mocks; they do not start real Docker
+containers or access GitHub, GHCR or OCI. CI
 invokes the same Make targets directly so the checks cannot drift apart.
 The workflow downloads a pinned, checksum-verified Actionlint binary;
 locally install a trusted compatible Actionlint version (CI uses 1.7.12).
@@ -116,9 +120,11 @@ and retained for inspection (remove it manually when no longer needed).
 Use the normal system temporary directory or set `TMPDIR` to a location
 outside the repository.
 
-Reports include a CycloneDX SBOM, all-severity vulnerability JSON, and a
-blocking fixable HIGH/CRITICAL report. The scanner uses an updated
-vulnerability database, so results can change between runs. See the
+Reports include the local image ID, a CycloneDX SBOM, all-severity
+vulnerability JSON, and a blocking fixable HIGH/CRITICAL report. The
+scanner uses a fresh database and a private cache for each invocation,
+so results can change between runs. It refuses to overwrite an existing
+scan report; use a new report directory for an independent scan. See the
 [release vulnerability policy](releasing.md#vulnerability-policy).
 
 ## Limits of CI
