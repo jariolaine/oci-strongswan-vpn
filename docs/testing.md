@@ -58,7 +58,9 @@ The Compose test supplies synthetic values and uses `config --quiet`;
 it does not read the generated deployment `.env` or start the VPN.
 Python unit tests exercise release preflight (including Git ancestry in a
 temporary repository), workflow-run identity, published platform descriptors,
-scanner failures, the installer, tag promotion, OCI labels and annotations,
+scanner failures, the installer, tag promotion, release recovery (including
+interrupted promotion, conflicting aliases and attestation constraints),
+OCI labels and annotations,
 explicit runtime COPY paths, ignore rules and development commands.
 They use local test fixtures and mocks; they do not start real Docker
 containers or access GitHub, GHCR or OCI. CI

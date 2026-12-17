@@ -25,7 +25,9 @@ Keep CI, security reporting and publication separate.
   scans the exact candidate image on each native architecture, then pushes
   and verifies that its registry manifest references the tested image ID.
 
-Both platform builds must succeed before the final index is assembled.
+For a new release, both platform builds must succeed before the final index
+is assembled. A retry may reuse a previously attested index after verifying
+its OCI metadata and all original attestations (see recovery below).
 The OCI index contains exactly the two verified platform digests and
 matching OCI annotations. Platform images receive build provenance and CycloneDX SBOM attestations; the
 multi-platform index receives a build provenance attestation. The reports
@@ -141,9 +143,14 @@ Git tag or publishing different versions from the same commit, since a
 fixed commit alias cannot point to two different digests.
 
 Temporary `candidate-*` tags identify the tested platform images and the
-assembled index. They may be publicly visible and are not deployment tags.
-They are retained, not automatically deleted. Review retention manually
-without deleting a manifest still referenced by a released index or alias.
+assembled index. After successful index attestation, the publisher records
+the exact same digest under `verified-index-vMAJOR.MINOR.PATCH` before
+writing any fixed or moving release aliases. This version-specific
+checkpoint must never be replaced with a different digest. It is not a
+deployment tag. Both candidate and checkpoint tags may be publicly visible
+and are retained, not automatically deleted. Review retention manually
+without deleting a manifest still referenced by a released index, an
+alias, a checkpoint needed for recovery, or an active deployment.
 
 ## Vulnerability policy
 
@@ -198,13 +205,50 @@ Deploy using that digest as `VPN_IMAGE` rather than a moving tag. The
 scheduled security scans cover the currently published latest image, not
 every historical release.
 
-If publication fails after some aliases have been created, inspect the
-existing digests and run logs. Rerun only failed jobs when the successful
-candidate builds and their outputs are still available. A complete rebuild
-may produce a different digest; the fixed-tag guard will refuse to replace
-the earlier image. Never delete or overwrite an existing version tag just
-to make a rerun pass. Resolve the cause and use a new version if a new
-artifact is needed.
+### Recovering an interrupted release
+
+For releases using the recovery workflow, preflight checks the fixed
+version/commit aliases and the verified-index checkpoint. The publish
+job checks them again, even if preflight was not rerun. If any of these
+references exist, all existing references must resolve to one identical
+digest. Conflicts, invalid references, non-404 registry errors and missing
+manifests fail closed. No moving alias or unverified candidate tag is
+trusted as a recovery source.
+
+1. Inspect the failed release run and correct transient registry or
+   permission problems. Do not delete fixed tags or the checkpoint.
+2. Use **Re-run failed jobs** on the same release workflow run. If needed,
+   use **Re-run all jobs**; a successful preflight with a recoverable
+   digest skips the native rebuilds. If no checkpoint or fixed alias has
+   been recorded yet, the usual native build/test/scan path still applies.
+3. Before any recovery promotion, the publisher verifies the existing
+   index's exact OCI metadata (including version and commit), the two OCI
+   platform manifests, index provenance from `release.yml`, and provenance
+   and CycloneDX SBOM attestations for each platform from
+   `release-build.yml`. GitHub CLI verification requires the expected
+   repository, source commit, release tag ref and signer workflow on
+   GitHub-hosted runners. Missing or invalid attestations fail the job.
+4. The publisher records or confirms the checkpoint and resumes promotion
+   of that same verified digest. Existing fixed aliases are never
+   overwritten with different content. Moving aliases are updated only
+   if GitHub still identifies this release as latest.
+5. Check the successful job summary and confirm that all applicable
+   aliases resolve to the original digest.
+
+This recovery path does not rescan or rebuild the already tested and
+attested artifacts. It does not claim that their vulnerability scan is
+still current. Review current security findings before deployment; if
+the image must change, create a new release from a corrected main commit.
+Neither this retry path nor a GitHub Release edit changes the original
+source or workflow revision. Do not use a previous release to test a new
+workflow.
+
+If fixed aliases disagree or recovery verification fails, investigate
+the evidence rather than weakening verification or removing the fixed-tag
+guard. If a new artifact is needed, use a new version and source commit.
+For releases that predate this recovery workflow, inspect the original
+run logs and digests before taking any action; they cannot acquire the
+new recovery behavior by rerunning.
 
 If a workflow bug is found after publication of a GitHub Release, merge
 the fix, verify CI on the corrected main commit and create a new unused
