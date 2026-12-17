@@ -61,17 +61,17 @@ jobs:
       - name: Build native release candidate
         id: build
         run: |
-          docker buildx build --platform "$PLATFORM" --pull --load \
-            --provenance=false --sbom=false \
-            --label "org.opencontainers.image.title=StrongSwan OCI VPN" \
-            --label "org.opencontainers.image.description=Dual-tunnel OCI IPsec VPN gateway with BIRD BGP and XFRM" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.licenses=MIT" \
-            --label "org.opencontainers.image.version=$VERSION" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          docker buildx build --platform "$PLATFORM" --pull \
+            --output type=docker,oci-mediatypes=true --provenance=false --sbom=false \
+            --build-arg "IMAGE_SOURCE=$source" --build-arg "IMAGE_VERSION=$VERSION" \
+            --build-arg "IMAGE_REVISION=$GITHUB_SHA" \
             --file Dockerfile --tag "$CANDIDATE_IMAGE" .
           actual=$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Os}}/{{.Architecture}}')
           [[ "$actual" == "$PLATFORM" ]]
+          docker image inspect "$CANDIDATE_IMAGE" --format '{{json .Config.Labels}}' | \
+            tee release-reports/image-labels.json | \
+            python3 -B scripts/image_metadata.py verify-labels --source "$source" --version "$VERSION" --revision "$GITHUB_SHA"
           image_id=$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Id}}')
           [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
           printf 'image_id=%s\n' "$image_id" >> "$GITHUB_OUTPUT"
@@ -136,9 +136,10 @@ jobs:
           docker push "$candidate" | tee "$RUNNER_TEMP/ghcr-push.log"
           digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) .*/\1/p' "$RUNNER_TEMP/ghcr-push.log" | tail -n 1)
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          # Accept the classic config ID or the containerd manifest ID.
-          docker buildx imagetools inspect --raw "$IMAGE@$digest" | \
-            python3 -B scripts/check_release.py platform-manifest --digest "$digest" --tested-id "$TESTED_ID"
+          # Preserve the tested image identity and require OCI media types.
+          docker buildx imagetools inspect --raw "$IMAGE@$digest" > "$RUNNER_TEMP/platform-manifest.json"
+          python3 -B scripts/check_release.py platform-manifest --digest "$digest" --tested-id "$TESTED_ID" < "$RUNNER_TEMP/platform-manifest.json"
+          python3 -B scripts/image_metadata.py verify-platform < "$RUNNER_TEMP/platform-manifest.json"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Attest platform build provenance

@@ -2,8 +2,9 @@
 
 The [CI workflow](../.github/workflows/ci.yml) runs workflow linting,
 shell syntax and ShellCheck, Compose interpolation, release-policy,
-release-promotion, security-scanner and development-command unit tests,
-Terraform formatting and validation, native AMD64 and ARM64
+release-promotion, security-scanner, repository and development-command
+unit tests, synthetic build-context verification, Terraform formatting
+and validation, native AMD64 and ARM64
 container builds, and isolated smoke tests. The aggregate **CI required**
 check must succeed before merging to main.
 
@@ -26,6 +27,7 @@ uses Terraform 1.17.3. On Ubuntu, Make can be installed with
 | --- | --- |
 | `make lint` | Actionlint, shell syntax and ShellCheck |
 | `make test` | Synthetic Compose configuration and Python unit tests |
+| `make test-context` | Verify Docker context allowlist with a disposable scratch build |
 | `make terraform-check` | Format, initialize locked providers, and validate an isolated Terraform copy |
 | `make check` | All lint, test and Terraform checks; no image build |
 | `make build` | Native local development image build |
@@ -56,7 +58,8 @@ The Compose test supplies synthetic values and uses `config --quiet`;
 it does not read the generated deployment `.env` or start the VPN.
 Python unit tests exercise release preflight (including Git ancestry in a
 temporary repository), workflow-run identity, published platform descriptors,
-scanner failures, the installer, tag promotion and development commands.
+scanner failures, the installer, tag promotion, OCI labels and annotations,
+explicit runtime COPY paths, ignore rules and development commands.
 They use local test fixtures and mocks; they do not start real Docker
 containers or access GitHub, GHCR or OCI. CI
 invokes the same Make targets directly so the checks cannot drift apart.
@@ -86,6 +89,24 @@ against real secret-bearing input files. Provider/lock updates are a
 separate reviewed operation; see [maintenance](maintenance.md#dependency-updates).
 Never apply or destroy OCI infrastructure as part of CI.
 
+### Build-context verification
+
+```bash
+make test-context
+```
+
+This uses a temporary synthetic checkout with the repository's actual
+`.dockerignore` and dummy runtime inputs, environment files, private keys,
+Terraform state, tooling and reports. A scratch build exports only the
+filtered context to a temporary directory, where the test compares its
+files with the expected runtime allowlist. It does not read actual
+credentials, pull a base image, run a VPN or push an image. The temporary
+directory is removed on exit. CI runs this check, and `make ci` includes it.
+
+Keep the Dockerfile's explicit COPY paths, the deny-by-default
+`.dockerignore`, and the repository/context regression tests in sync.
+An allowlisted runtime file itself must still be free of secrets.
+
 ### Native build and smoke test
 
 ```bash
@@ -95,7 +116,8 @@ make smoke
 `make build` builds the local `strongswan-oci-vpn:ci` image without pushing.
 Specify `PLATFORM=linux/amd64` or `PLATFORM=linux/arm64` if needed; use a
 native runner for release-quality validation. The explicit platform
-is checked against the locally built image. `make smoke` rebuilds before
+is checked against the locally built image, as are the standard OCI
+labels with version `dev` and revision `unknown`. `make smoke` rebuilds before
 testing; the lower-level `make smoke-image` is for an image already
 built by CI in the same job. Do not run independent builds concurrently
 using this same local tag.

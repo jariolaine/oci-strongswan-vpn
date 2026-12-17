@@ -26,8 +26,8 @@ Keep CI, security reporting and publication separate.
   and verifies that its registry manifest references the tested image ID.
 
 Both platform builds must succeed before the final index is assembled.
-The index contains exactly the two verified platform digests. Platform
-images receive build provenance and CycloneDX SBOM attestations; the
+The OCI index contains exactly the two verified platform digests and
+matching OCI annotations. Platform images receive build provenance and CycloneDX SBOM attestations; the
 multi-platform index receives a build provenance attestation. The reports
 are retained as Actions artifacts for 30 days.
 
@@ -98,6 +98,29 @@ digest in `scripts/install-trivy.sh`; Dependabot does not update that script.
    concurrency group serializes active publishing, but a newer queued run
    can replace a pending run.
 
+## OCI image metadata
+
+The Dockerfile defines the same metadata for all builds: title,
+description, source, URL, MIT license, version and revision. Development
+images default to version `dev` and revision `unknown`. The release build
+passes the validated version without a leading `v` and the full source
+commit through non-secret build arguments. It verifies all labels on
+the actual local candidate before testing and records them in
+`release-reports/image-labels.json`.
+
+Each release pushes the exact tested image and verifies its registry
+manifest has OCI media types and the expected tested image identity.
+The release workflow assembles the final index from the two verified
+platform digests with matching annotations, then checks the immutable
+index by digest. Index verification requires schema version 2, OCI media
+types, exactly two distinct Linux AMD64/ARM64 descriptors and the complete
+metadata contract. Only then is the index attested and promoted to
+release aliases. The promotion script preserves the verified digest.
+
+Release builds require Buildx and a Docker image store that retains OCI
+media types through loading and pushing the image. An incompatible
+store fails closed; do not remove the media-type or digest checks.
+
 ## Image policy
 
 | Tag | Policy |
@@ -148,6 +171,14 @@ Inspect the release index and check that both target platforms are present
 
 ```bash
 docker buildx imagetools inspect ghcr.io/jariolaine/oci-strongswan-vpn:vMAJOR.MINOR.PATCH
+```
+
+For releases produced with the OCI metadata workflow (not older images),
+inspect the annotations and platform descriptors directly:
+
+```bash
+docker buildx imagetools inspect --raw ghcr.io/jariolaine/oci-strongswan-vpn:vMAJOR.MINOR.PATCH | \
+  jq '{mediaType, annotations, manifests}'
 ```
 
 Verify GitHub build provenance with a recent GitHub CLI, replacing

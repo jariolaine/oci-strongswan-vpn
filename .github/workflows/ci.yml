@@ -56,6 +56,9 @@ jobs:
       - name: Python unit tests
         run: make test-unit
 
+      - name: Verify Docker build context with synthetic files
+        run: make test-context
+
   terraform:
     name: Terraform validation
     runs-on: ubuntu-26.04
